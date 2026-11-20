@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 
+import { ExportControl } from "@/components/ExportControl";
 import { LiveTranscript } from "@/components/LiveTranscript";
 import { getMeeting, type Meeting, SignedOutError } from "@/lib/api";
 
@@ -36,6 +37,7 @@ export function MeetingDetail({ meetingId, reconnectDelayMs }: Props) {
         <div className="meeting-summary">
           <span className="meeting-url">{meeting.url}</span>
           <div className="meeting-actions">
+            <ExportControl meetingId={meeting.id} onError={handleError} />
             <Link href={`/meetings/${meeting.id}/settings`}>Settings</Link>
           </div>
         </div>

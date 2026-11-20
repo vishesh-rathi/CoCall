@@ -1,4 +1,5 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { MeetingDetail } from "@/components/MeetingDetail";
@@ -148,5 +149,68 @@ describe("MeetingDetail", () => {
       `/meetings/${ID}/settings`,
     );
     expect(screen.getByRole("link", { name: /all meetings/i })).toHaveAttribute("href", "/");
+  });
+
+  describe("Export", () => {
+    let downloaded: { href: string; download: string }[];
+
+    beforeEach(() => {
+      downloaded = [];
+      // jsdom has no object URLs.
+      URL.createObjectURL = () => "blob:clean-export";
+      URL.revokeObjectURL = () => undefined;
+      vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+        this: HTMLAnchorElement,
+      ) {
+        downloaded.push({ href: this.href, download: this.download });
+      });
+    });
+
+    it("downloads the Clean Export in the chosen format, with a translation if asked", async () => {
+      const asked: string[] = [];
+      fakeBackend({
+        [`GET ${PATH}`]: { status: 200, body: MEETING },
+        [`GET ${PATH}/transcript`]: transcriptRoute(),
+        [`GET ${PATH}/export`]: (request) => {
+          asked.push(new URL(request.url).search);
+          return {
+            status: 200,
+            body: "docx bytes",
+            headers: { "content-disposition": 'attachment; filename="cocall-2026-11-20.docx"' },
+          };
+        },
+      });
+      const user = userEvent.setup();
+      render(<MeetingDetail meetingId={ID} />);
+
+      await user.selectOptions(await screen.findByLabelText(/format/i), "docx");
+      await user.click(screen.getByLabelText(/english translation/i));
+      await user.click(screen.getByRole("button", { name: /export/i }));
+
+      await waitFor(() =>
+        expect(downloaded).toEqual([
+          { href: "blob:clean-export", download: "cocall-2026-11-20.docx" },
+        ]),
+      );
+      expect(asked).toEqual(["?format=docx&translation=true"]);
+    });
+
+    it("says so when the Clean Export could not be produced", async () => {
+      fakeBackend({
+        [`GET ${PATH}`]: { status: 200, body: MEETING },
+        [`GET ${PATH}/transcript`]: transcriptRoute(),
+        [`GET ${PATH}/export`]: {
+          status: 502,
+          body: { detail: "The Clean Export could not be produced; try again" },
+        },
+      });
+      const user = userEvent.setup();
+      render(<MeetingDetail meetingId={ID} />);
+
+      await user.click(await screen.findByRole("button", { name: /export/i }));
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(/could not be produced/i);
+      expect(downloaded).toEqual([]);
+    });
   });
 });

@@ -37,4 +37,8 @@ panel/           Next.js Companion Panel; talks only to the backend API, through
 3. The sink, `StoredThenPushed`, stores each Utterance through `TranscriptRepository.store`, which gives it its id (the `utterances` row id), then hands it to `transcript.live.LiveTranscripts`, an in-process per-meeting publish/subscribe hub.
 4. The Panel's meeting page opens `/api/meetings/{id}/transcript/live`. The websocket reads the session cookie, asks `Meetings.get_for`, and closes with 1008 for anyone but the Owner and Delegates. It subscribes, sends `subscribed`, then each Utterance. The Panel then fetches `GET /api/meetings/{id}/transcript` and merges the two by Utterance id. Because the fetch happens after the subscription is live, no gap is possible, and the merge removes the overlap. A dropped connection reconnects and does the same again. A subscriber that falls behind is closed with 1013 rather than silently skipping Utterances.
 
+5. **Export** (`GET /api/meetings/{id}/export?format=markdown|docx&translation=…`) asks `Meetings.get_for`, reads the stored Transcript, and passes it to `export.clean_export` with the app's one `llm.Model`. `export` groups Utterances into speaker turns, cleans them in bounded, concurrent model requests (a cut-off answer is retried in halves), and keeps any turn whose numbers the model changed exactly as spoken. Nothing is written back (ADR 0004).
+
+`export` → `llm`, `transcript.model`. `llm.AnthropicModel` is the only module that imports the Anthropic SDK; it passes the key and base URL from `Settings` explicitly so ambient `ANTHROPIC_*` variables are never used.
+
 The hub is per process. Running more than one backend process would need a shared broker in its place.

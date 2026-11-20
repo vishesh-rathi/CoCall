@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 
-type Reply = { status: number; body?: unknown };
+type Reply = { status: number; body?: unknown; headers?: Record<string, string> };
 type Handler = Reply | ((request: Request) => Reply);
 
 export type RecordedRequest = { method: string; path: string; body: unknown };
@@ -19,7 +19,7 @@ export function fakeBackend(routes: Record<string, Handler>): RecordedRequest[] 
     const body = reply.body === undefined ? null : JSON.stringify(reply.body);
     return new Response(body, {
       status: reply.status,
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...reply.headers },
     });
   });
   return requests;

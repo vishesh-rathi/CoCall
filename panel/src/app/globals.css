@@ -164,6 +164,13 @@ button.link {
   flex-shrink: 0;
 }
 
+.export-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.9em;
+}
+
 button.danger {
   background: var(--error);
 }
