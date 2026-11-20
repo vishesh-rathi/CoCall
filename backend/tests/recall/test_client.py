@@ -3,12 +3,13 @@ import json
 from collections.abc import AsyncIterator
 from typing import Any
 
+import httpx
 import pytest
 import respx
 from pydantic import SecretStr
 
 from cocall.config import Settings
-from cocall.recall import BotStatus, RecallApiError, RecallClient
+from cocall.recall import BotStatus, RecallApiError, RecallClient, RecallError
 
 BASE = "https://ap-northeast-1.recall.ai/api/v1"
 BOT_ID = "8f1f4c1e-0d6b-4a4e-9a57-1c2f0f0b9a10"
@@ -178,6 +179,18 @@ async def test_error_responses_raise_with_status_and_body(client: RecallClient) 
 
     assert raised.value.status_code == 507
     assert raised.value.body == "no bots available"
+
+
+@respx.mock
+async def test_an_unreachable_recall_raises_a_recall_error(client: RecallClient) -> None:
+    respx.post(f"{BASE}/bot/").mock(side_effect=httpx.ConnectError("connection refused"))
+
+    with pytest.raises(RecallError):
+        await client.create_bot(
+            meeting_url="https://meet.google.com/x",
+            audio_ingest_url="wss://x",
+            disclosure_notice=NOTICE,
+        )
 
 
 @respx.mock

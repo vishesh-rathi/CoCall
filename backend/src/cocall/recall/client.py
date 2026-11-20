@@ -10,7 +10,7 @@ import httpx
 from pydantic import BaseModel
 
 from cocall.config import Settings
-from cocall.recall.errors import RecallApiError
+from cocall.recall.errors import RecallApiError, RecallUnavailableError
 
 type BotId = str
 type BotPhase = Literal["joining", "in call", "leaving", "done", "unknown"]
@@ -133,7 +133,10 @@ class RecallClient:
         return _Bot.model_validate_json(response.content)
 
     async def _request(self, method: str, path: str, json: Any = None) -> httpx.Response:
-        response = await self._http.request(method, path, json=json)
+        try:
+            response = await self._http.request(method, path, json=json)
+        except httpx.TransportError as error:
+            raise RecallUnavailableError(str(error)) from error
         if response.is_error:
             raise RecallApiError(response.status_code, response.text)
         return response
