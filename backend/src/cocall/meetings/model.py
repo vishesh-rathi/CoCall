@@ -31,5 +31,5 @@ class Meeting:
     created_at: datetime
     started_at: datetime | None
     ended_at: datetime | None
-    # Normalized emails of the Owner's Delegates; granting them is issue 08.
+    # Normalized emails of the Delegates the Owner has granted access to.
     delegate_emails: frozenset[str] = field(default_factory=frozenset[str])
