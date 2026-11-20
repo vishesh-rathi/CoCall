@@ -24,6 +24,14 @@ class Utterance:
     language: str | None
 
 
+@dataclass(frozen=True, slots=True)
+class Transcript:
+    """A meeting's Utterances as spoken, ordered by when each started."""
+
+    meeting_id: MeetingId
+    utterances: tuple[Utterance, ...]
+
+
 class UtteranceSink(Protocol):
     """Where finalized Utterances go: storage, live push to the Companion Panel, etc."""
 
