@@ -6,7 +6,7 @@ Where code lives and which way dependencies point. Read this together with `.scr
 backend/src/cocall/
   config.py      Settings: the only place configuration is read
   accounts/      User: whoever signs in; Owners and Delegates are Users
-  transcript/    Utterance, Participant, UtteranceSink; Transcript storage (repository)
+  transcript/    Utterance, Participant, UtteranceSink; Transcript storage (repository); live per-meeting hub
   speech/        AudioChunk → Utterance: speech detection, Sarvam streams, connection pool
   recall/        The only Recall.ai adapter: REST client, realtime payload parsing
   meetings/      Meeting, Owner, Delegate; access policy; join and delete use cases
