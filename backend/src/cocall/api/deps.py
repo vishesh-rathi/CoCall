@@ -10,6 +10,7 @@ from starlette.requests import HTTPConnection
 from cocall.accounts import User, UserRepository
 from cocall.api.transcription import IngestSession
 from cocall.config import Settings
+from cocall.llm import Model
 from cocall.meetings import Meetings
 from cocall.transcript.live import LiveTranscripts
 from cocall.transcript.repository import TranscriptRepository
@@ -25,6 +26,7 @@ class Services:
     transcripts: TranscriptRepository
     live: LiveTranscripts
     ingest: IngestSession
+    model: Model
 
 
 def get_services(connection: HTTPConnection) -> Services:

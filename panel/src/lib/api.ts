@@ -70,6 +70,26 @@ export function liveTranscriptUrl(id: string): string {
   return `${scheme}//${window.location.host}${meetingPath(id)}/transcript/live`;
 }
 
+export type ExportFormat = "markdown" | "docx";
+export type CleanExportFile = { blob: Blob; filename: string };
+
+/** The meeting's Clean Export as a file; the backend cleans the stored Transcript on request. */
+export async function downloadCleanExport(
+  id: string,
+  format: ExportFormat,
+  translation: boolean,
+): Promise<CleanExportFile> {
+  const query = new URLSearchParams({ format, translation: String(translation) });
+  const response = await fetch(`${meetingPath(id)}/export?${query}`, {
+    credentials: "same-origin",
+  });
+  if (response.status === 401) throw new SignedOutError();
+  if (!response.ok) throw new ApiError(response.status, await errorMessage(response));
+  const filename = /filename="([^"]+)"/.exec(response.headers.get("content-disposition") ?? "");
+  const fallback = format === "docx" ? "clean-export.docx" : "clean-export.md";
+  return { blob: await response.blob(), filename: filename?.[1] ?? fallback };
+}
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const response = await fetch(path, {
     method,
