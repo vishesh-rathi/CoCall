@@ -1,6 +1,8 @@
 """Async client for the Recall.ai REST API, pinned to the configured region."""
 
+import base64
 from dataclasses import dataclass
+from importlib.resources import files
 from types import TracebackType
 from typing import Any, Literal, Self
 
@@ -8,7 +10,7 @@ import httpx
 from pydantic import BaseModel
 
 from cocall.config import Settings
-from cocall.recall.errors import RecallApiError
+from cocall.recall.errors import RecallApiError, RecallUnavailableError
 from cocall.recall.transcript import RecallTranscription
 
 type BotId = str
@@ -42,6 +44,13 @@ class BotStatus:
 
 
 _JOINING = BotStatus(code="joining_call", sub_code=None)
+
+_TRANSCRIBING_IMAGE = {
+    "kind": "jpeg",
+    "b64_data": base64.b64encode(
+        files("cocall.recall").joinpath("assets/transcribing.jpg").read_bytes()
+    ).decode("ascii"),
+}
 
 
 class _StatusChange(BaseModel):
@@ -83,15 +92,23 @@ class RecallClient:
         *,
         meeting_url: str,
         audio_ingest_url: str,
+        disclosure_notice: str,
         transcription: RecallTranscription | None = None,
     ) -> BotId:
         """Send the Agent into a meeting, streaming each participant's audio to the ingest URL.
 
+        On joining it posts the Disclosure Notice in chat and shows "Transcribing" on camera.
         With `transcription`, Recall transcribes instead and streams transcripts to that URL.
         """
         body: dict[str, Any] = {
             "meeting_url": meeting_url,
             "bot_name": AGENT_NAME,
+            # Meet and Teams accept only "everyone"; Zoom also offers host-only, which we never want
+            "chat": {"on_bot_join": {"send_to": "everyone", "message": disclosure_notice}},
+            "automatic_video_output": {
+                "in_call_recording": _TRANSCRIBING_IMAGE,
+                "in_call_not_recording": _TRANSCRIBING_IMAGE,
+            },
             "recording_config": {
                 **_media_config(transcription),
                 # Zero Data Retention: Recall stores no recording media (issue 01).
@@ -127,7 +144,10 @@ class RecallClient:
         return _Bot.model_validate_json(response.content)
 
     async def _request(self, method: str, path: str, json: Any = None) -> httpx.Response:
-        response = await self._http.request(method, path, json=json)
+        try:
+            response = await self._http.request(method, path, json=json)
+        except httpx.TransportError as error:
+            raise RecallUnavailableError(str(error)) from error
         if response.is_error:
             raise RecallApiError(response.status_code, response.text)
         return response

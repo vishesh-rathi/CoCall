@@ -2,7 +2,12 @@
 
 from cocall.recall.audio import parse_audio_packet
 from cocall.recall.client import BotId, BotPhase, BotStatus, RecallClient
-from cocall.recall.errors import RecallApiError, RecallError, RecallPayloadError
+from cocall.recall.errors import (
+    RecallApiError,
+    RecallError,
+    RecallPayloadError,
+    RecallUnavailableError,
+)
 from cocall.recall.transcript import RecallTranscription, RecallTranscriptReader
 
 __all__ = [
@@ -15,5 +20,6 @@ __all__ = [
     "RecallPayloadError",
     "RecallTranscriptReader",
     "RecallTranscription",
+    "RecallUnavailableError",
     "parse_audio_packet",
 ]

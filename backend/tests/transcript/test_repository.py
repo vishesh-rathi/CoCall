@@ -4,10 +4,9 @@ from uuid import uuid4
 import pytest
 
 from cocall.db import SessionFactory
-from cocall.meetings.model import Platform
-from cocall.meetings.repository import MeetingRepository
 from cocall.transcript.model import MeetingId, Participant, Utterance
 from cocall.transcript.repository import TranscriptRepository, UnknownMeetingError
+from tests.conftest import create_meeting
 
 CALL_START = datetime(2026, 11, 20, 10, 0, tzinfo=UTC)
 ASHA = Participant(key="100", name="Asha Rao")
@@ -15,10 +14,7 @@ BEN = Participant(key="200", name="Ben Cole")
 
 
 async def _new_meeting(session_factory: SessionFactory) -> MeetingId:
-    meeting = await MeetingRepository(session_factory).create(
-        platform=Platform.GOOGLE_MEET, url="https://meet.google.com/abc-defg-hij"
-    )
-    return meeting.id
+    return (await create_meeting(session_factory)).id
 
 
 def _utterance(

@@ -13,3 +13,7 @@ class RecallApiError(RecallError):
         super().__init__(f"Recall API returned {status_code}: {body}")
         self.status_code = status_code
         self.body = body
+
+
+class RecallUnavailableError(RecallError):
+    """Recall couldn't be reached at all."""

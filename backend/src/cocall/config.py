@@ -10,7 +10,10 @@ class Settings(BaseSettings):
 
     app_env: Literal["development", "test", "production"] = "development"
     database_url: str = "postgresql+asyncpg://cocall:cocall@localhost:5432/cocall"
+    # Where Recall reaches the backend (the ingest websocket); a tunnel in local development.
     public_base_url: str = "http://localhost:8000"
+    # Where people open the Companion Panel; it proxies /api/* to the backend (ADR 0007).
+    panel_base_url: str = "http://localhost:3000"
 
     recall_api_key: SecretStr = SecretStr("")
     recall_region_base_url: str = "https://ap-northeast-1.recall.ai/api/v1"
