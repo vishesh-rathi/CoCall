@@ -1,64 +1,76 @@
-"""FastAPI app: the Recall ingest websocket (L1 tracer)."""
+"""FastAPI app: Panel-facing HTTP routes, auth, and the Recall ingest websocket."""
 
-import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+from functools import partial
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI
+from starlette.middleware.sessions import SessionMiddleware
 
-from cocall.config import Settings
-from cocall.recall import RecallPayloadError, parse_audio_packet
-from cocall.speech.model import AudioChunk
+from cocall.accounts import UserRepository
+from cocall.api.auth import auth_router
+from cocall.api.deps import Services
+from cocall.api.google import google_router
+from cocall.api.ingest import AudioChunkHandler, audio_ingest_url, ingest_router, log_audio_chunk
+from cocall.api.meetings import router as meetings_router
+from cocall.config import Settings, get_settings
+from cocall.db import create_engine, create_session_factory
+from cocall.meetings import MeetingRepository, Meetings
+from cocall.recall import RecallClient
 
-type AudioChunkHandler = Callable[[AudioChunk], Awaitable[None]]
+API_PREFIX = "/api"
+SESSION_COOKIE = "cocall_session"
+SESSION_MAX_AGE_S = 30 * 24 * 60 * 60
+_PLACEHOLDER_SESSION_SECRET = "change-me"
 
-RECALL_AUDIO_PATH = "/recall/audio"
 
-logger = logging.getLogger(__name__)
+class InsecureConfigurationError(RuntimeError):
+    """The app was asked to run outside development with development-only settings."""
 
 
-async def log_audio_chunk(chunk: AudioChunk) -> None:
-    logger.info(
-        "audio from %s at %s: %d bytes",
-        chunk.participant.name,
-        chunk.captured_at.isoformat(),
-        len(chunk.pcm),
+def create_app(
+    settings: Settings | None = None, *, on_audio: AudioChunkHandler = log_audio_chunk
+) -> FastAPI:
+    settings = settings or get_settings()
+    _refuse_insecure_settings(settings)
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
+        engine = create_engine(settings.database_url)
+        session_factory = create_session_factory(engine)
+        async with RecallClient.from_settings(settings) as recall:
+            app.state.services = Services(
+                settings=settings,
+                users=UserRepository(session_factory),
+                meetings=Meetings(
+                    MeetingRepository(session_factory),
+                    recall,
+                    ingest_url_for=partial(audio_ingest_url, settings),
+                ),
+            )
+            try:
+                yield
+            finally:
+                await engine.dispose()
+
+    app = FastAPI(title="CoCall", lifespan=lifespan)
+    app.add_middleware(
+        SessionMiddleware,
+        secret_key=settings.session_secret.get_secret_value(),
+        session_cookie=SESSION_COOKIE,
+        max_age=SESSION_MAX_AGE_S,
+        same_site="lax",
+        https_only=settings.app_env == "production",
     )
-
-
-def audio_ingest_url(settings: Settings) -> str:
-    """The address Recall streams audio to, derived from the public base URL."""
-    base = settings.public_base_url.rstrip("/")
-    websocket_base = base.replace("https://", "wss://", 1).replace("http://", "ws://", 1)
-    return websocket_base + RECALL_AUDIO_PATH
-
-
-def create_app(on_audio: AudioChunkHandler = log_audio_chunk) -> FastAPI:
-    app = FastAPI(title="CoCall")
-
-    @app.websocket(RECALL_AUDIO_PATH)
-    async def recall_audio(websocket: WebSocket) -> None:  # pyright: ignore[reportUnusedFunction]
-        await websocket.accept()
-        try:
-            while True:
-                await _handle_message(await _receive_message(websocket), on_audio)
-        except WebSocketDisconnect:
-            logger.info("Recall audio stream closed")
-
+    app.include_router(auth_router(settings), prefix=API_PREFIX)
+    app.include_router(google_router(settings), prefix=API_PREFIX)
+    app.include_router(meetings_router, prefix=API_PREFIX)
+    app.include_router(ingest_router(on_audio))
     return app
 
 
-async def _receive_message(websocket: WebSocket) -> str | bytes:
-    message = await websocket.receive()
-    if message["type"] == "websocket.disconnect":
-        raise WebSocketDisconnect(message.get("code", 1000))
-    return message.get("text") or message.get("bytes") or b""
-
-
-async def _handle_message(message: str | bytes, on_audio: AudioChunkHandler) -> None:
-    try:
-        chunk = parse_audio_packet(message)
-    except RecallPayloadError:
-        # One bad packet shouldn't end the meeting's audio stream.
-        logger.exception("Dropped an unrecognised Recall audio packet")
+def _refuse_insecure_settings(settings: Settings) -> None:
+    if settings.app_env == "development":
         return
-    await on_audio(chunk)
+    if settings.session_secret.get_secret_value() in ("", _PLACEHOLDER_SESSION_SECRET):
+        raise InsecureConfigurationError("Set SESSION_SECRET outside development")

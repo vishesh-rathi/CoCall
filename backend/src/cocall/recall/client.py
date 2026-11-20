@@ -1,6 +1,8 @@
 """Async client for the Recall.ai REST API, pinned to the configured region."""
 
+import base64
 from dataclasses import dataclass
+from importlib.resources import files
 from types import TracebackType
 from typing import Any, Literal, Self
 
@@ -42,6 +44,13 @@ class BotStatus:
 
 _JOINING = BotStatus(code="joining_call", sub_code=None)
 
+_TRANSCRIBING_IMAGE = {
+    "kind": "jpeg",
+    "b64_data": base64.b64encode(
+        files("cocall.recall").joinpath("assets/transcribing.jpg").read_bytes()
+    ).decode("ascii"),
+}
+
 
 class _StatusChange(BaseModel):
     code: str
@@ -77,11 +86,22 @@ class RecallClient:
     ) -> None:
         await self._http.aclose()
 
-    async def create_bot(self, *, meeting_url: str, audio_ingest_url: str) -> BotId:
-        """Send the Agent into a meeting, streaming each participant's audio to the ingest URL."""
+    async def create_bot(
+        self, *, meeting_url: str, audio_ingest_url: str, disclosure_notice: str
+    ) -> BotId:
+        """Send the Agent into a meeting, streaming each participant's audio to the ingest URL.
+
+        On joining it posts the Disclosure Notice in chat and shows "Transcribing" on camera.
+        """
         body: dict[str, Any] = {
             "meeting_url": meeting_url,
             "bot_name": AGENT_NAME,
+            # Meet and Teams accept only "everyone"; Zoom also offers host-only, which we never want
+            "chat": {"on_bot_join": {"send_to": "everyone", "message": disclosure_notice}},
+            "automatic_video_output": {
+                "in_call_recording": _TRANSCRIBING_IMAGE,
+                "in_call_not_recording": _TRANSCRIBING_IMAGE,
+            },
             "recording_config": {
                 "audio_separate_raw": {},
                 # Zero Data Retention: Recall stores no recording media (issue 01).

@@ -1,3 +1,4 @@
+import base64
 import json
 from collections.abc import AsyncIterator
 from typing import Any
@@ -11,6 +12,9 @@ from cocall.recall import BotStatus, RecallApiError, RecallClient
 
 BASE = "https://ap-northeast-1.recall.ai/api/v1"
 BOT_ID = "8f1f4c1e-0d6b-4a4e-9a57-1c2f0f0b9a10"
+JPEG_MAGIC = b"\xff\xd8\xff"
+RECALL_B64_LIMIT = 1_835_008
+NOTICE = "CoCall is transcribing this meeting for Asha."
 
 
 def bot_body(*codes: str) -> dict[str, Any]:
@@ -42,12 +46,14 @@ async def test_create_bot_requests_separate_audio_streamed_to_ingest_without_ret
     bot_id = await client.create_bot(
         meeting_url="https://meet.google.com/abc-defg-hij",
         audio_ingest_url="wss://cocall.example/recall/audio",
+        disclosure_notice=NOTICE,
     )
 
     assert bot_id == BOT_ID
     request = route.calls.last.request
     assert request.headers["Authorization"] == "Token test-key"
-    assert json.loads(request.content) == {
+    body = json.loads(request.content)
+    assert {k: v for k, v in body.items() if k not in ("chat", "automatic_video_output")} == {
         "meeting_url": "https://meet.google.com/abc-defg-hij",
         "bot_name": "CoCall",
         "recording_config": {
@@ -62,6 +68,42 @@ async def test_create_bot_requests_separate_audio_streamed_to_ingest_without_ret
             ],
         },
     }
+
+
+@respx.mock
+async def test_create_bot_posts_the_disclosure_notice_to_everyone_on_joining(
+    client: RecallClient,
+) -> None:
+    route = respx.post(f"{BASE}/bot/").respond(201, json=bot_body())
+
+    await client.create_bot(
+        meeting_url="https://meet.google.com/abc-defg-hij",
+        audio_ingest_url="wss://cocall.example/recall/audio",
+        disclosure_notice=NOTICE,
+    )
+
+    body = json.loads(route.calls.last.request.content)
+    assert body["chat"] == {"on_bot_join": {"send_to": "everyone", "message": NOTICE}}
+
+
+@respx.mock
+async def test_create_bot_shows_a_transcribing_image_on_camera_whether_recording_or_not(
+    client: RecallClient,
+) -> None:
+    route = respx.post(f"{BASE}/bot/").respond(201, json=bot_body())
+
+    await client.create_bot(
+        meeting_url="https://meet.google.com/abc-defg-hij",
+        audio_ingest_url="wss://cocall.example/recall/audio",
+        disclosure_notice=NOTICE,
+    )
+
+    video = json.loads(route.calls.last.request.content)["automatic_video_output"]
+    for state in ("in_call_recording", "in_call_not_recording"):
+        assert video[state]["kind"] == "jpeg"
+        image = base64.b64decode(video[state]["b64_data"], validate=True)
+        assert image.startswith(JPEG_MAGIC)
+        assert len(video[state]["b64_data"]) <= RECALL_B64_LIMIT
 
 
 @respx.mock
@@ -128,7 +170,11 @@ async def test_error_responses_raise_with_status_and_body(client: RecallClient) 
     respx.post(f"{BASE}/bot/").respond(507, text="no bots available")
 
     with pytest.raises(RecallApiError) as raised:
-        await client.create_bot(meeting_url="https://meet.google.com/x", audio_ingest_url="wss://x")
+        await client.create_bot(
+            meeting_url="https://meet.google.com/x",
+            audio_ingest_url="wss://x",
+            disclosure_notice=NOTICE,
+        )
 
     assert raised.value.status_code == 507
     assert raised.value.body == "no bots available"

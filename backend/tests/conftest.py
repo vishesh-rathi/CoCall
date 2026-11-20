@@ -1,5 +1,6 @@
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from alembic import command
@@ -7,7 +8,9 @@ from alembic.config import Config
 from sqlalchemy.ext.asyncio import AsyncEngine
 from testcontainers.community.postgres import PostgresContainer
 
+from cocall.accounts import UserRepository
 from cocall.db import SessionFactory, create_engine, create_session_factory
+from cocall.meetings import Meeting, MeetingRepository, Platform
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 
@@ -39,3 +42,18 @@ async def engine(database_url: str) -> AsyncIterator[AsyncEngine]:
 @pytest.fixture(scope="session")
 def session_factory(engine: AsyncEngine) -> SessionFactory:
     return create_session_factory(engine)
+
+
+async def create_meeting(
+    session_factory: SessionFactory,
+    *,
+    platform: Platform = Platform.GOOGLE_MEET,
+    url: str = "https://meet.google.com/abc-defg-hij",
+) -> Meeting:
+    """A meeting owned by a fresh user, stored directly through the repositories."""
+    owner = await UserRepository(session_factory).sign_in(
+        email=f"{uuid4().hex[:12]}@example.com", name="Asha"
+    )
+    return await MeetingRepository(session_factory).create(
+        owner_id=owner.id, platform=platform, url=url, ingest_token=uuid4().hex
+    )
