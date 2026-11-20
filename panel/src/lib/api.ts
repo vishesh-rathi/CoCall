@@ -16,6 +16,20 @@ export type Meeting = {
   delegates: string[];
 };
 
+export type Utterance = {
+  id: number;
+  speaker: string;
+  started_at: string;
+  ended_at: string;
+  text: string;
+  language: string | null;
+};
+
+export type Transcript = { meeting_id: string; utterances: Utterance[] };
+
+/** What the live Transcript websocket sends: `subscribed` first, then each stored Utterance. */
+export type LiveMessage = { type: "subscribed" } | { type: "utterance"; utterance: Utterance };
+
 export class SignedOutError extends Error {
   constructor() {
     super("Not signed in");
@@ -40,6 +54,8 @@ export const addDelegate = (id: string, email: string) =>
   request<Meeting>("POST", `${meetingPath(id)}/delegates`, { email });
 export const removeDelegate = (id: string, email: string) =>
   request<Meeting>("DELETE", `${meetingPath(id)}/delegates/${encodeURIComponent(email)}`);
+export const getTranscript = (id: string) =>
+  request<Transcript>("GET", `${meetingPath(id)}/transcript`);
 export const signOut = () => request<void>("POST", "/api/auth/sign-out");
 export const devSignIn = (email: string, name: string) =>
   request<void>("POST", "/api/auth/dev-sign-in", { email, name });
@@ -47,6 +63,12 @@ export const devSignIn = (email: string, name: string) =>
 export const GOOGLE_SIGN_IN_URL = "/api/auth/google/sign-in";
 
 const meetingPath = (id: string) => `/api/meetings/${encodeURIComponent(id)}`;
+
+/** Same-origin like every other call, so the session cookie goes with the upgrade (ADR 0007). */
+export function liveTranscriptUrl(id: string): string {
+  const scheme = window.location.protocol === "https:" ? "wss:" : "ws:";
+  return `${scheme}//${window.location.host}${meetingPath(id)}/transcript/live`;
+}
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const response = await fetch(path, {

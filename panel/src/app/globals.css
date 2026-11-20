@@ -167,3 +167,40 @@ button.link {
 button.danger {
   background: var(--error);
 }
+
+.meeting-summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.utterances {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.utterance {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.utterance p {
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+}
+
+.utterance-meta {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
+.speaker {
+  font-weight: 600;
+  color: var(--fg);
+}

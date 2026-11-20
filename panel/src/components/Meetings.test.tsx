@@ -73,6 +73,18 @@ describe("Meetings", () => {
     expect(link).toHaveAttribute("href", "/meetings/m-1/settings");
   });
 
+  it("links each meeting to its Transcript", async () => {
+    fakeBackend({
+      "GET /api/me": { status: 200, body: ASHA },
+      "GET /api/meetings": { status: 200, body: [aMeeting({ id: "m-1" })] },
+    });
+
+    render(<Meetings />);
+
+    const link = await screen.findByRole("link", { name: "https://meet.google.com/abc-defg-hij" });
+    expect(link).toHaveAttribute("href", "/meetings/m-1");
+  });
+
   it("says so when there are no meetings yet", async () => {
     fakeBackend({
       "GET /api/me": { status: 200, body: ASHA },
