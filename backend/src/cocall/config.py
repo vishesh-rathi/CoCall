@@ -27,6 +27,10 @@ class Settings(BaseSettings):
     sarvam_stt_ws_url: str = "wss://api.sarvam.ai/speech-to-text-realtime/ws"
 
     anthropic_api_key: SecretStr = SecretStr("")
+    # Passed to the SDK explicitly so an ambient ANTHROPIC_BASE_URL is never picked up.
+    anthropic_base_url: str = "https://api.anthropic.com"
+    frontier_model: str = "claude-sonnet-5-5"
+    """Verdicts, Q&A, Asks, Artifacts and the Clean Export."""
 
     google_oauth_client_id: str = ""
     google_oauth_client_secret: SecretStr = SecretStr("")

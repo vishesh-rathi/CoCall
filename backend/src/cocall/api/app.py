@@ -11,6 +11,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from cocall.accounts import UserRepository
 from cocall.api.auth import auth_router
 from cocall.api.deps import Services
+from cocall.api.export import router as export_router
 from cocall.api.google import google_router
 from cocall.api.ingest import ingest_router, ingest_url
 from cocall.api.meetings import router as meetings_router
@@ -18,6 +19,7 @@ from cocall.api.transcript import router as transcript_router
 from cocall.api.transcription import Speech, StoredThenPushed, ingest_session
 from cocall.config import Settings, get_settings
 from cocall.db import create_engine, create_session_factory
+from cocall.llm import AnthropicModel, Model
 from cocall.meetings import MeetingRepository, Meetings
 from cocall.recall import BotId, RecallClient, RecallTranscription
 from cocall.speech import SpeechPipeline
@@ -55,12 +57,16 @@ class _RecallBridge:
         await self.recall.leave(bot_id)
 
 
-def create_app(settings: Settings | None = None, *, speech: Speech | None = None) -> FastAPI:
-    """The app; `speech` defaults to one Sarvam pipeline shared by every meeting in the process."""
+def create_app(
+    settings: Settings | None = None, *, speech: Speech | None = None, model: Model | None = None
+) -> FastAPI:
+    """The app; `speech` defaults to one Sarvam pipeline shared by every meeting in the process,
+    and `model` to the configured Anthropic model."""
     settings = settings or get_settings()
     _refuse_insecure_settings(settings)
     transcription = RecallTranscription.from_settings(settings)
     speech = speech or SpeechPipeline.from_settings(settings)
+    model = model or AnthropicModel.from_settings(settings)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
@@ -80,6 +86,7 @@ def create_app(settings: Settings | None = None, *, speech: Speech | None = None
                 transcripts=transcripts,
                 live=live,
                 ingest=ingest_session(transcription, speech, StoredThenPushed(transcripts, live)),
+                model=model,
             )
             try:
                 yield
@@ -99,6 +106,7 @@ def create_app(settings: Settings | None = None, *, speech: Speech | None = None
     app.include_router(google_router(settings), prefix=API_PREFIX)
     app.include_router(meetings_router, prefix=API_PREFIX)
     app.include_router(transcript_router, prefix=API_PREFIX)
+    app.include_router(export_router, prefix=API_PREFIX)
     app.include_router(ingest_router)
     return app
 
