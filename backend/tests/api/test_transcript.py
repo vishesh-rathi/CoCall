@@ -68,6 +68,22 @@ def test_a_live_utterance_has_the_id_the_stored_transcript_gives_it(client: Test
     assert stored[1] == live
 
 
+def test_a_delegate_sees_the_transcript_live_and_stored(client: TestClient) -> None:
+    meeting_id, ingest_path, _ = join_meeting(client)
+    delegate = f"{uuid4().hex[:12]}@example.com"
+    added = client.post(f"/api/meetings/{meeting_id}/delegates", json={"email": delegate})
+    assert added.status_code == 200, added.text
+    sign_in(client, delegate, name="Ravi Delegate")
+
+    with open_live(client, meeting_id) as panel:
+        assert panel.receive_json() == {"type": "subscribed"}
+        with client.websocket_connect(ingest_path) as recall:
+            recall.send_text(audio_packet(name="Asha", pcm=b"For the Delegate too"))
+            assert panel.receive_json()["utterance"]["text"] == "For the Delegate too"
+
+    assert spoken(client, meeting_id) == [("Asha", "For the Delegate too")]
+
+
 def test_the_live_transcript_refuses_someone_signed_out(client: TestClient) -> None:
     meeting_id, _, _ = join_meeting(client)
     client.post("/api/auth/sign-out")
