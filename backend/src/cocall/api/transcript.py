@@ -10,10 +10,16 @@ from datetime import datetime
 from uuid import UUID
 
 import anyio
-from fastapi import APIRouter, HTTPException, WebSocket, status
+from fastapi import APIRouter, WebSocket, status
 from pydantic import BaseModel
 
-from cocall.api.deps import CurrentUser, ServicesDep, get_services, signed_in_user
+from cocall.api.deps import (
+    CurrentUser,
+    ServicesDep,
+    get_services,
+    meeting_access_errors,
+    signed_in_user,
+)
 from cocall.meetings import Meeting, MeetingNotFoundError
 from cocall.transcript.live import SubscriberFellBehindError
 from cocall.transcript.model import Transcript, Utterance, UtteranceId
@@ -60,10 +66,8 @@ router = APIRouter(prefix="/meetings")
 async def get_transcript(
     meeting_id: UUID, user: CurrentUser, services: ServicesDep
 ) -> TranscriptView:
-    try:
+    async with meeting_access_errors():
         meeting = await services.meetings.get_for(user, meeting_id)
-    except MeetingNotFoundError as error:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such meeting") from error
     return TranscriptView.of(await services.transcripts.transcript(meeting.id))
 
 

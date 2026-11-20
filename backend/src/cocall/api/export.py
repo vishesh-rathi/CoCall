@@ -6,10 +6,10 @@ from uuid import UUID
 import anyio
 from fastapi import APIRouter, HTTPException, Response, status
 
-from cocall.api.deps import CurrentUser, ServicesDep
+from cocall.api.deps import CurrentUser, ServicesDep, meeting_access_errors
 from cocall.export import CleanExport, clean_export, to_docx, to_markdown
 from cocall.llm import ModelError
-from cocall.meetings import Meeting, MeetingNotFoundError
+from cocall.meetings import Meeting
 
 DOCX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
@@ -30,10 +30,8 @@ async def download_clean_export(
     format: ExportFormat = ExportFormat.MARKDOWN,
     translation: bool = False,
 ) -> Response:
-    try:
+    async with meeting_access_errors():
         meeting = await services.meetings.get_for(user, meeting_id)
-    except MeetingNotFoundError as error:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "No such meeting") from error
     transcript = await services.transcripts.transcript(meeting.id)
     try:
         export = await clean_export(transcript, services.model, include_translation=translation)
