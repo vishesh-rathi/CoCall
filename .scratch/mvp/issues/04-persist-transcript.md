@@ -1,6 +1,6 @@
 # Store meetings and the Transcript in Postgres
 
-Status: ready-for-agent
+Status: resolved
 Layer: L1
 Blocked by: 03
 
@@ -15,3 +15,5 @@ A schema for Meeting (platform, URL, Owner, Recall bot ID, status, start and end
 - [ ] Migrations are tracked (for example with Alembic).
 
 ## Comments
+
+**2026-11-20, resolved:** merged into integration branch `mvp-l1` from `ticket-04-transcript-store`; review fixes applied in `review-fixes`. Run migrations with `uv run alembic upgrade head` from `backend/`. All acceptance criteria are covered by tests against real Postgres.

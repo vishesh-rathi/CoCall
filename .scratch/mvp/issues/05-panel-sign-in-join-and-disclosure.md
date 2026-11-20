@@ -1,6 +1,6 @@
 # Companion Panel: Owner sign-in, join by link, Disclosure Notice
 
-Status: ready-for-agent
+Status: resolved
 Layer: L1
 Blocked by: 04
 
@@ -16,3 +16,5 @@ A Next.js Companion Panel with sign-in (Google sign-in is the simplest). A signe
 - [ ] A user who isn't the Owner or a Delegate can't see a meeting.
 
 ## Comments
+
+**2026-11-20, resolved:** merged into integration branch `mvp-l1` from `ticket-05-panel-join`; review fixes applied in `review-fixes`. Unverified until a live call: joining real Meet, Zoom and Teams calls, and the Disclosure Notice and camera image actually showing. Both are only checked against Recall's schema.

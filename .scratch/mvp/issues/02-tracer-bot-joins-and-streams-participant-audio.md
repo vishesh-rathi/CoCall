@@ -1,6 +1,6 @@
 # Tracer: bot joins a Meet call and streams audio per participant
 
-Status: ready-for-agent
+Status: resolved
 Layer: L1
 Blocked by: 01 (resolved)
 
@@ -20,3 +20,5 @@ Reference: https://docs.recall.ai/docs/how-to-get-separate-audio-per-participant
 - [ ] All Recall calls go to the region base URL from config (`https://ap-northeast-1.recall.ai/api/v1/`).
 
 ## Comments
+
+**2026-11-20, resolved:** merged into integration branch `mvp-l1` from `ticket-02-recall-tracer`; review fixes applied in `review-fixes`. The `cocall.join` CLI was later replaced by joining from the Panel (ticket 05). Bot status is now polled from Recall by a background watcher (review fixes). Unverified until a live call: the bot entering a real Meet call, packets tagged with real names, a clean leave, and real status transitions.

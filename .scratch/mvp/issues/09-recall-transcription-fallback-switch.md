@@ -1,6 +1,6 @@
 # Debugging fallback: switch to Recall's built-in transcription
 
-Status: ready-for-agent
+Status: resolved
 Layer: L1
 Blocked by: 04
 
@@ -14,3 +14,5 @@ A config switch makes a meeting use Recall's built-in real-time transcription (f
 - [ ] The default stays Sarvam.
 
 ## Comments
+
+**2026-11-20, resolved:** merged into integration branch `mvp-l1` from `ticket-09-recall-fallback`; review fixes applied in `review-fixes`. Turn it on with `TRANSCRIPTION_SOURCE=recall`. The chosen provider's API key must also be added in the Recall dashboard. Unverified until a live call.

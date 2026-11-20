@@ -1,6 +1,6 @@
 # Live Transcript in the Companion Panel
 
-Status: ready-for-agent
+Status: resolved
 Layer: L1
 Blocked by: 05
 
@@ -15,3 +15,5 @@ Push each finalized Utterance from the backend to the Panel over a websocket, se
 - [ ] The websocket rejects anyone who isn't the Owner or a Delegate.
 
 ## Comments
+
+**2026-11-20, resolved:** merged into integration branch `mvp-l1` from `ticket-06-live-transcript`; review fixes applied in `review-fixes`. Unverified until a live call: the ~3 s latency target end to end.

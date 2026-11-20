@@ -1,6 +1,6 @@
 # Clean Export (Markdown and DOCX)
 
-Status: ready-for-agent
+Status: resolved
 Layer: L1
 Blocked by: 06
 
@@ -22,3 +22,5 @@ Output as Markdown and DOCX. The stored Transcript is never modified (ADR 0004).
 - [ ] Only the Owner and Delegates can export.
 
 ## Comments
+
+**2026-11-20, resolved:** merged into integration branch `mvp-l1` from `ticket-07-clean-export`; review fixes applied in `review-fixes`. Unverified until a live call: real-model cleaning and translation quality, whether the `claude-sonnet-5-5` model id is valid, and the spot-check of 10 numbers on a real call (live test needs `ANTHROPIC_API_KEY`). The facts guard compares numbers with their scale words; numbers spoken as words remain uncaught.

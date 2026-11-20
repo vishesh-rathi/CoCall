@@ -1,6 +1,6 @@
 # Speech pipeline: speech detection per participant, then the Sarvam connection pool
 
-Status: ready-for-agent
+Status: resolved
 Layer: L1
 Blocked by: 02
 
@@ -36,3 +36,5 @@ For now, print Utterances to the console.
 - [ ] One test: stream 30 s of pure silence and check whether `audio_duration_s` counts it. This settles whether silence is billed.
 
 ## Comments
+
+**2026-11-20, resolved:** merged into integration branch `mvp-l1` from `ticket-03-speech-pipeline`; review fixes applied in `review-fixes`. Uses Sarvam's realtime endpoint (`saaras:v4`, codemix mode, `language_code=auto`, `endpointing=manual`); see ADR 0005. Unverified until a live call: speaker attribution and Hinglish quality on real calls, Sarvam's real burst-limit behaviour, and the silence-billing test (`uv run pytest -m live -s`, needs `SARVAM_API_KEY`).

@@ -1,6 +1,6 @@
 # Delegates and meeting deletion
 
-Status: ready-for-agent
+Status: resolved
 Layer: L1
 Blocked by: 05
 
@@ -15,3 +15,5 @@ The Owner can add Delegates to a meeting by email. They sign in and get the same
 - [ ] Only the Owner can add or remove Delegates or delete the meeting.
 
 ## Comments
+
+**2026-11-20, resolved:** merged into integration branch `mvp-l1` from `ticket-08-delegates-delete`; review fixes applied in `review-fixes`. A real-Postgres test confirms deletion leaves no rows. CoCall stores no audio, and Recall runs with `retention: null`.
