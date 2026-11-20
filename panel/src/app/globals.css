@@ -156,3 +156,14 @@ button.link {
   background: #fee2e2;
   color: var(--error);
 }
+
+.meeting-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+button.danger {
+  background: var(--error);
+}

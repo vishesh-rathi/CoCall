@@ -1,5 +1,6 @@
-"""Meeting use cases: join by link, see meetings, and the Recall ingest stream's lifecycle."""
+"""Meeting use cases: join, see, share with Delegates, delete, and the ingest stream's lifecycle."""
 
+import logging
 import secrets
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -7,13 +8,15 @@ from typing import Protocol
 from urllib.parse import urlsplit
 
 from cocall.accounts import User
-from cocall.meetings.access import can_view
+from cocall.meetings.access import can_manage, can_view
 from cocall.meetings.disclosure import disclosure_notice
 from cocall.meetings.model import Meeting, MeetingStatus, Platform
 from cocall.meetings.repository import MeetingRepository
 from cocall.transcript.model import MeetingId
 
 type IngestUrlFor = Callable[[str], str]
+
+logger = logging.getLogger(__name__)
 
 _PLATFORM_HOSTS: dict[str, Platform] = {
     "meet.google.com": Platform.GOOGLE_MEET,
@@ -31,6 +34,8 @@ class MeetingBridge(Protocol):
         self, *, meeting_url: str, ingest_url: str, disclosure_notice: str
     ) -> str: ...
 
+    async def leave(self, bot_id: str) -> None: ...
+
 
 class UnsupportedMeetingUrlError(ValueError):
     def __init__(self, url: str) -> None:
@@ -43,6 +48,14 @@ class MeetingNotFoundError(LookupError):
 
     def __init__(self, meeting_id: MeetingId) -> None:
         super().__init__(f"No meeting {meeting_id} visible to this user")
+        self.meeting_id = meeting_id
+
+
+class NotOwnerError(PermissionError):
+    """The user may see the meeting but the operation is the Owner's alone."""
+
+    def __init__(self, meeting_id: MeetingId) -> None:
+        super().__init__(f"Only the Owner of meeting {meeting_id} may do that")
         self.meeting_id = meeting_id
 
 
@@ -91,13 +104,52 @@ class Meetings:
         return await self._repository.agent_sent(meeting.id, bot_id)
 
     async def visible_to(self, user: User) -> list[Meeting]:
-        return [m for m in await self._repository.involving(user.id) if can_view(user, m)]
+        return [m for m in await self._repository.involving(user) if can_view(user, m)]
 
     async def get_for(self, user: User, meeting_id: MeetingId) -> Meeting:
         meeting = await self._repository.get(meeting_id)
         if meeting is None or not can_view(user, meeting):
             raise MeetingNotFoundError(meeting_id)
         return meeting
+
+    async def add_delegate(self, user: User, meeting_id: MeetingId, email: str) -> Meeting:
+        await self._get_managed_by(user, meeting_id)
+        return await self._repository.add_delegate(meeting_id, email)
+
+    async def remove_delegate(self, user: User, meeting_id: MeetingId, email: str) -> Meeting:
+        await self._get_managed_by(user, meeting_id)
+        return await self._repository.remove_delegate(meeting_id, email)
+
+    async def delete(self, user: User, meeting_id: MeetingId) -> None:
+        """Delete the meeting and everything stored for it, once the Agent has left the call.
+
+        If the Agent is in the call and can't be made to leave, the meeting is kept and the
+        error propagates.
+        """
+        meeting = await self._get_managed_by(user, meeting_id)
+        await self._send_agent_away(meeting)
+        await self._repository.delete(meeting_id)
+
+    async def _get_managed_by(self, user: User, meeting_id: MeetingId) -> Meeting:
+        meeting = await self.get_for(user, meeting_id)
+        if not can_manage(user, meeting):
+            raise NotOwnerError(meeting_id)
+        return meeting
+
+    async def _send_agent_away(self, meeting: Meeting) -> None:
+        if meeting.recall_bot_id is None:
+            return
+        if meeting.status == MeetingStatus.IN_CALL:
+            await self._bridge.leave(meeting.recall_bot_id)
+            return
+        if meeting.status != MeetingStatus.JOINING:
+            return
+        # A joining Agent may already have given up (waiting-room timeout), so a failure here
+        # must not make the meeting undeletable; its ingest token dies with the meeting anyway.
+        try:
+            await self._bridge.leave(meeting.recall_bot_id)
+        except Exception:
+            logger.warning("Agent for meeting %s didn't confirm leaving", meeting.id, exc_info=True)
 
     async def ingest_opened(self, ingest_token: str) -> Meeting | None:
         """The meeting an ingest connection belongs to, now in call; None for an unknown token."""

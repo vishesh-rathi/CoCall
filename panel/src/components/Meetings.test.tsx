@@ -61,6 +61,18 @@ describe("Meetings", () => {
     expect(screen.getByText(/Asha Rao/)).toBeInTheDocument();
   });
 
+  it("links each meeting to its settings", async () => {
+    fakeBackend({
+      "GET /api/me": { status: 200, body: ASHA },
+      "GET /api/meetings": { status: 200, body: [aMeeting({ id: "m-1" })] },
+    });
+
+    render(<Meetings />);
+
+    const link = await screen.findByRole("link", { name: /settings/i });
+    expect(link).toHaveAttribute("href", "/meetings/m-1/settings");
+  });
+
   it("says so when there are no meetings yet", async () => {
     fakeBackend({
       "GET /api/me": { status: 200, body: ASHA },

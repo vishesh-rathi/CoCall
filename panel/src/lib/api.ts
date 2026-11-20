@@ -12,6 +12,8 @@ export type Meeting = {
   created_at: string;
   started_at: string | null;
   ended_at: string | null;
+  role: "owner" | "delegate";
+  delegates: string[];
 };
 
 export class SignedOutError extends Error {
@@ -32,11 +34,19 @@ export class ApiError extends Error {
 export const getMe = () => request<User>("GET", "/api/me");
 export const listMeetings = () => request<Meeting[]>("GET", "/api/meetings");
 export const joinMeeting = (url: string) => request<Meeting>("POST", "/api/meetings", { url });
+export const getMeeting = (id: string) => request<Meeting>("GET", meetingPath(id));
+export const deleteMeeting = (id: string) => request<void>("DELETE", meetingPath(id));
+export const addDelegate = (id: string, email: string) =>
+  request<Meeting>("POST", `${meetingPath(id)}/delegates`, { email });
+export const removeDelegate = (id: string, email: string) =>
+  request<Meeting>("DELETE", `${meetingPath(id)}/delegates/${encodeURIComponent(email)}`);
 export const signOut = () => request<void>("POST", "/api/auth/sign-out");
 export const devSignIn = (email: string, name: string) =>
   request<void>("POST", "/api/auth/dev-sign-in", { email, name });
 
 export const GOOGLE_SIGN_IN_URL = "/api/auth/google/sign-in";
+
+const meetingPath = (id: string) => `/api/meetings/${encodeURIComponent(id)}`;
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const response = await fetch(path, {

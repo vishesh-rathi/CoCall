@@ -51,6 +51,9 @@ class _RecallBridge:
             transcription=self.transcription,
         )
 
+    async def leave(self, bot_id: BotId) -> None:
+        await self.recall.leave(bot_id)
+
 
 def create_app(settings: Settings | None = None, *, speech: Speech | None = None) -> FastAPI:
     """The app; `speech` defaults to one Sarvam pipeline shared by every meeting in the process."""
