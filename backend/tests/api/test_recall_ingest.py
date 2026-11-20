@@ -3,6 +3,7 @@ import logging
 import threading
 import time
 from collections.abc import AsyncIterable, Callable, Iterator
+from datetime import timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -14,6 +15,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from cocall.api import create_app, ingest_url
 from cocall.config import Settings
+from cocall.speech import MeetingSpeechReport
 from cocall.speech.model import AudioChunk
 from cocall.transcript.model import MeetingId, Utterance, UtteranceSink
 from tests.api.conftest import PANEL_BASE, PUBLIC_BASE, RECALL_BASE, make_settings, sign_in
@@ -23,13 +25,20 @@ INGEST_PREFIX = PUBLIC_BASE.replace("https://", "wss://") + "/recall/realtime/"
 
 
 class EchoSpeech:
-    """Stands in for the Sarvam pipeline: each chunk's PCM, read as text, is one Utterance."""
+    """Stands in for the Sarvam pipeline: each chunk's PCM, read as text, is one Utterance.
+
+    Sarvam bills a second of audio per chunk, over one stream per connection.
+    """
 
     async def transcribe(
         self, meeting_id: MeetingId, chunks: AsyncIterable[AudioChunk], sink: UtteranceSink
-    ) -> None:
+    ) -> MeetingSpeechReport:
+        heard = 0
         async for chunk in chunks:
+            heard += 1
             await sink.accept(_echo(meeting_id, chunk))
+        seconds = timedelta(seconds=heard)
+        return MeetingSpeechReport(meeting_length=seconds, billed_audio=seconds, streams_opened=1)
 
 
 class SpeechFinishingAtHangUp:
@@ -40,13 +49,14 @@ class SpeechFinishingAtHangUp:
 
     async def transcribe(
         self, meeting_id: MeetingId, chunks: AsyncIterable[AudioChunk], sink: UtteranceSink
-    ) -> None:
+    ) -> MeetingSpeechReport:
         pending: list[Utterance] = []
         async for chunk in chunks:
             pending.append(_echo(meeting_id, chunk))
             self.heard.set()
         for utterance in pending:
             await sink.accept(utterance)
+        return MeetingSpeechReport(timedelta(), timedelta(), 0)
 
 
 def _echo(meeting_id: MeetingId, chunk: AudioChunk) -> Utterance:
@@ -122,6 +132,21 @@ def test_audio_arriving_shows_the_meeting_is_in_call(client: TestClient) -> None
 
     assert during["status"] == "in_call"
     assert during["started_at"] is not None
+
+
+def test_billed_audio_is_reported_for_the_whole_meeting_across_reconnections(
+    client: TestClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    meeting_id, ingest_path, _ = join_meeting(client)
+
+    with caplog.at_level(logging.INFO, logger="cocall.api.transcription"):
+        with client.websocket_connect(ingest_path) as ws:
+            ws.send_text(audio_packet(pcm=b"one"))
+            ws.send_text(audio_packet(pcm=b"two"))
+        with client.websocket_connect(ingest_path) as ws:
+            ws.send_text(audio_packet(pcm=b"three"))
+        total = f"Meeting {meeting_id} so far: Sarvam billed 3.0 s"
+        eventually(lambda: total in caplog.text, True)
 
 
 def test_a_connection_with_an_unknown_token_is_refused(client: TestClient) -> None:

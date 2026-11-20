@@ -52,6 +52,14 @@ class MeetingSpeechReport:
     """Sum of Sarvam's `session.end.audio_duration_s` over every stream opened for the meeting."""
     streams_opened: int
 
+    def __add__(self, other: "MeetingSpeechReport") -> "MeetingSpeechReport":
+        """Both parts of a meeting, such as before and after an ingest reconnection."""
+        return MeetingSpeechReport(
+            meeting_length=self.meeting_length + other.meeting_length,
+            billed_audio=self.billed_audio + other.billed_audio,
+            streams_opened=self.streams_opened + other.streams_opened,
+        )
+
 
 class SpeechPipeline:
     """Transcribes meetings through Sarvam. Create one per process: the pool is account-wide."""

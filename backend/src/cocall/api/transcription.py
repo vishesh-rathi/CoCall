@@ -18,6 +18,7 @@ from cocall.recall import (
     RecallTranscriptReader,
     parse_audio_packet,
 )
+from cocall.speech import MeetingSpeechReport
 from cocall.speech.model import AudioChunk
 from cocall.transcript.live import LiveTranscripts
 from cocall.transcript.model import MeetingId, Utterance, UtteranceSink
@@ -46,7 +47,25 @@ class Speech(Protocol):
 
     async def transcribe(
         self, meeting_id: MeetingId, chunks: AsyncIterable[AudioChunk], sink: UtteranceSink
-    ) -> object: ...
+    ) -> MeetingSpeechReport: ...
+
+
+class SpeechReports:
+    """Each meeting's Sarvam usage, summed over its ingest connections, for this process."""
+
+    def __init__(self) -> None:
+        self._totals: dict[MeetingId, MeetingSpeechReport] = {}
+
+    def add(self, meeting_id: MeetingId, report: MeetingSpeechReport) -> None:
+        total = self._totals[meeting_id] + report if meeting_id in self._totals else report
+        self._totals[meeting_id] = total
+        logger.info(
+            "Meeting %s so far: Sarvam billed %.1f s of audio for %.1f s of meeting (%d streams)",
+            meeting_id,
+            total.billed_audio.total_seconds(),
+            total.meeting_length.total_seconds(),
+            total.streams_opened,
+        )
 
 
 class StoredThenPushed:
@@ -65,11 +84,11 @@ def ingest_session(
 ) -> IngestSession:
     """How ingest connections are read, by the same decision that configured the bot."""
     if transcription is None:
-        return _sarvam_session(speech, sink)
+        return _sarvam_session(speech, sink, SpeechReports())
     return _recall_session(sink)
 
 
-def _sarvam_session(speech: Speech, sink: UtteranceSink) -> IngestSession:
+def _sarvam_session(speech: Speech, sink: UtteranceSink, reports: SpeechReports) -> IngestSession:
     @asynccontextmanager
     async def session(meeting_id: MeetingId) -> AsyncGenerator[IngestMessageHandler]:
         chunks = asyncio.Queue[AudioChunk | None]()
@@ -96,7 +115,7 @@ def _sarvam_session(speech: Speech, sink: UtteranceSink) -> IngestSession:
             # Ending the audio, rather than cancelling, lets the pipeline deliver the last finals.
             chunks.put_nowait(None)
             with anyio.move_on_after(FINALIZE_GRACE_S, shield=True) as grace:
-                await transcribing
+                reports.add(meeting_id, await transcribing)
             if grace.cancelled_caught:
                 logger.warning("Gave up on the last Utterances of meeting %s", meeting_id)
 
