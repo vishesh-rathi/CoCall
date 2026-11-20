@@ -16,7 +16,7 @@ def a_meeting(*, delegate_emails: frozenset[str] = frozenset()) -> Meeting:
         owner_id=OWNER.id,
         platform=Platform.GOOGLE_MEET,
         url="https://meet.google.com/abc-defg-hij",
-        recall_bot_id=None,
+        bot_id=None,
         status=MeetingStatus.CREATED,
         created_at=datetime(2026, 11, 20, tzinfo=UTC),
         started_at=None,

@@ -26,7 +26,7 @@ class Meeting:
     owner_id: UserId
     platform: Platform
     url: str
-    recall_bot_id: str | None
+    bot_id: str | None
     status: MeetingStatus
     created_at: datetime
     started_at: datetime | None

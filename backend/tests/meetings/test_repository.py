@@ -19,7 +19,7 @@ async def test_a_created_meeting_can_be_read_back(session_factory: SessionFactor
     assert meeting.platform == Platform.ZOOM
     assert meeting.url == "https://zoom.us/j/123456789"
     assert meeting.status == MeetingStatus.CREATED
-    assert meeting.recall_bot_id is None
+    assert meeting.bot_id is None
     assert (meeting.started_at, meeting.ended_at) == (None, None)
 
 

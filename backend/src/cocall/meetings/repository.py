@@ -34,7 +34,7 @@ class _MeetingRow(Base):
     platform: Mapped[str] = mapped_column(String(32))
     url: Mapped[str]
     ingest_token: Mapped[str] = mapped_column(String(64), unique=True)
-    recall_bot_id: Mapped[str | None]
+    bot_id: Mapped[str | None]
     status: Mapped[str] = mapped_column(String(32))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -47,7 +47,7 @@ class _MeetingRow(Base):
             owner_id=self.owner_id,
             platform=Platform(self.platform),
             url=self.url,
-            recall_bot_id=self.recall_bot_id,
+            bot_id=self.bot_id,
             status=MeetingStatus(self.status),
             created_at=self.created_at,
             started_at=self.started_at,
@@ -103,10 +103,8 @@ class MeetingRepository:
             rows = (await session.execute(query)).scalars().all()
         return [row.to_meeting() for row in rows]
 
-    async def agent_sent(self, meeting_id: MeetingId, recall_bot_id: str) -> Meeting:
-        return await self._update(
-            meeting_id, recall_bot_id=recall_bot_id, status=MeetingStatus.JOINING.value
-        )
+    async def agent_sent(self, meeting_id: MeetingId, bot_id: str) -> Meeting:
+        return await self._update(meeting_id, bot_id=bot_id, status=MeetingStatus.JOINING.value)
 
     async def set_status(self, meeting_id: MeetingId, status: MeetingStatus) -> Meeting:
         return await self._update(meeting_id, status=status.value)

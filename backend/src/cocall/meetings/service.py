@@ -137,17 +137,17 @@ class Meetings:
         return meeting
 
     async def _send_agent_away(self, meeting: Meeting) -> None:
-        if meeting.recall_bot_id is None:
+        if meeting.bot_id is None:
             return
         if meeting.status == MeetingStatus.IN_CALL:
-            await self._bridge.leave(meeting.recall_bot_id)
+            await self._bridge.leave(meeting.bot_id)
             return
         if meeting.status != MeetingStatus.JOINING:
             return
         # A joining Agent may already have given up (waiting-room timeout), so a failure here
         # must not make the meeting undeletable; its ingest token dies with the meeting anyway.
         try:
-            await self._bridge.leave(meeting.recall_bot_id)
+            await self._bridge.leave(meeting.bot_id)
         except Exception:
             logger.warning("Agent for meeting %s didn't confirm leaving", meeting.id, exc_info=True)
 
