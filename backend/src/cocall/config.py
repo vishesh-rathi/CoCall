@@ -17,6 +17,7 @@ class Settings(BaseSettings):
 
     sarvam_api_key: SecretStr = SecretStr("")
     sarvam_max_concurrent_streams: int = 20
+    sarvam_stt_ws_url: str = "wss://api.sarvam.ai/speech-to-text-realtime/ws"
 
     anthropic_api_key: SecretStr = SecretStr("")
 
