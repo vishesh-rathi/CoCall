@@ -1,66 +1,51 @@
-"""The Recall ingest websocket: one connection per meeting, addressed by its secret token."""
+"""The Recall ingest websocket: one connection per meeting, addressed by its secret token.
+
+It carries either raw audio or Recall's transcripts, depending on the transcription source.
+"""
 
 import logging
-from collections.abc import Awaitable, Callable
 
 import anyio
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
 
 from cocall.api.deps import get_services
 from cocall.config import Settings
-from cocall.recall import RecallPayloadError, parse_audio_packet
-from cocall.speech.model import AudioChunk
-from cocall.transcript.model import MeetingId
 
-type AudioChunkHandler = Callable[[MeetingId, AudioChunk], Awaitable[None]]
-
-RECALL_AUDIO_PATH = "/recall/audio"
+INGEST_PATH = "/recall/realtime"
 
 logger = logging.getLogger(__name__)
 
 
-async def log_audio_chunk(meeting_id: MeetingId, chunk: AudioChunk) -> None:
-    logger.info(
-        "meeting %s: audio from %s at %s: %d bytes",
-        meeting_id,
-        chunk.participant.name,
-        chunk.captured_at.isoformat(),
-        len(chunk.pcm),
-    )
-
-
-def audio_ingest_url(settings: Settings, ingest_token: str) -> str:
-    """The address Recall streams one meeting's audio to, derived from the public base URL."""
+def ingest_url(settings: Settings, ingest_token: str) -> str:
+    """The address Recall streams one meeting's realtime events to, from the public base URL."""
     base = settings.public_base_url.rstrip("/")
     websocket_base = base.replace("https://", "wss://", 1).replace("http://", "ws://", 1)
-    return f"{websocket_base}{RECALL_AUDIO_PATH}/{ingest_token}"
+    return f"{websocket_base}{INGEST_PATH}/{ingest_token}"
 
 
-def ingest_router(on_audio: AudioChunkHandler) -> APIRouter:
-    router = APIRouter()
+ingest_router = APIRouter()
 
-    @router.websocket(RECALL_AUDIO_PATH + "/{ingest_token}")
-    async def recall_audio(  # pyright: ignore[reportUnusedFunction]
-        websocket: WebSocket, ingest_token: str
-    ) -> None:
-        meetings = get_services(websocket).meetings
-        meeting = await meetings.audio_stream_opened(ingest_token)
-        if meeting is None:
-            logger.warning("Refused a Recall audio stream with an unknown token")
-            await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
-            return
-        await websocket.accept()
-        try:
+
+@ingest_router.websocket(INGEST_PATH + "/{ingest_token}")
+async def recall_realtime(websocket: WebSocket, ingest_token: str) -> None:
+    services = get_services(websocket)
+    meetings = services.meetings
+    meeting = await meetings.ingest_opened(ingest_token)
+    if meeting is None:
+        logger.warning("Refused a Recall ingest connection with an unknown token")
+        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+    await websocket.accept()
+    try:
+        async with services.ingest(meeting.id) as handle:
             while True:
-                await _handle_message(meeting.id, await _receive_message(websocket), on_audio)
-        except WebSocketDisconnect:
-            logger.info("Recall audio stream for meeting %s closed", meeting.id)
-        finally:
-            # Even a cancelled connection (server shutdown) must not leave the meeting in call.
-            with anyio.CancelScope(shield=True):
-                await meetings.audio_stream_closed(meeting.id)
-
-    return router
+                await handle(await _receive_message(websocket))
+    except WebSocketDisconnect:
+        logger.info("Recall ingest for meeting %s closed", meeting.id)
+    finally:
+        # Even a cancelled connection (server shutdown) must not leave the meeting in call.
+        with anyio.CancelScope(shield=True):
+            await meetings.ingest_closed(meeting.id)
 
 
 async def _receive_message(websocket: WebSocket) -> str | bytes:
@@ -68,15 +53,3 @@ async def _receive_message(websocket: WebSocket) -> str | bytes:
     if message["type"] == "websocket.disconnect":
         raise WebSocketDisconnect(message.get("code", 1000))
     return message.get("text") or message.get("bytes") or b""
-
-
-async def _handle_message(
-    meeting_id: MeetingId, message: str | bytes, on_audio: AudioChunkHandler
-) -> None:
-    try:
-        chunk = parse_audio_packet(message)
-    except RecallPayloadError:
-        # One bad packet shouldn't end the meeting's audio stream.
-        logger.exception("Dropped an unrecognised Recall audio packet")
-        return
-    await on_audio(meeting_id, chunk)

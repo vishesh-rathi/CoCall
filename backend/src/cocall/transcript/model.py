@@ -1,9 +1,10 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Protocol
 from uuid import UUID
 
 type MeetingId = UUID
+type UtteranceId = int
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,6 +23,8 @@ class Utterance:
     ended_at: datetime
     text: str
     language: str | None
+    id: UtteranceId | None = field(default=None, compare=False)
+    """Assigned when the Transcript stores it; identity, not content, so equality ignores it."""
 
 
 @dataclass(frozen=True, slots=True)

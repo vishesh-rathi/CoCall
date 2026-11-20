@@ -31,7 +31,7 @@ class MeetingBridge(Protocol):
     """Sends the Agent into a meeting; Recall is the one implementation (ADR 0001)."""
 
     async def create_bot(
-        self, *, meeting_url: str, audio_ingest_url: str, disclosure_notice: str
+        self, *, meeting_url: str, ingest_url: str, disclosure_notice: str
     ) -> str: ...
 
     async def leave(self, bot_id: str) -> None: ...
@@ -95,7 +95,7 @@ class Meetings:
         try:
             bot_id = await self._bridge.create_bot(
                 meeting_url=url,
-                audio_ingest_url=self._ingest_url_for(ingest_token),
+                ingest_url=self._ingest_url_for(ingest_token),
                 disclosure_notice=disclosure_notice(owner.name or owner.email),
             )
         except Exception:
@@ -151,12 +151,12 @@ class Meetings:
         except Exception:
             logger.warning("Agent for meeting %s didn't confirm leaving", meeting.id, exc_info=True)
 
-    async def audio_stream_opened(self, ingest_token: str) -> Meeting | None:
+    async def ingest_opened(self, ingest_token: str) -> Meeting | None:
         """The meeting an ingest connection belongs to, now in call; None for an unknown token."""
         meeting = await self._repository.by_ingest_token(ingest_token)
         if meeting is None:
             return None
         return await self._repository.call_started(meeting.id, datetime.now(UTC))
 
-    async def audio_stream_closed(self, meeting_id: MeetingId) -> None:
+    async def ingest_closed(self, meeting_id: MeetingId) -> None:
         await self._repository.call_ended(meeting_id, datetime.now(UTC))

@@ -24,7 +24,9 @@ export function MeetingList({ meetings }: { meetings: Meeting[] | null }) {
       {meetings.map((meeting) => (
         <li key={meeting.id} className="meeting">
           <div>
-            <div className="meeting-url">{meeting.url}</div>
+            <Link className="meeting-url" href={`/meetings/${meeting.id}`}>
+              {meeting.url}
+            </Link>
             <div className="muted">
               <span>{PLATFORM_LABELS[meeting.platform]}</span> ·{" "}
               <time dateTime={meeting.created_at}>

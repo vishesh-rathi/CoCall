@@ -165,7 +165,7 @@ async def test_deleting_a_meeting_removes_every_row_belonging_to_it(
 def ingest_path(recall: respx.MockRouter) -> str:
     bot = json.loads(recall.routes[0].calls.last.request.content)
     url: str = bot["recording_config"]["realtime_endpoints"][0]["url"]
-    return "/recall/audio/" + url.rsplit("/", 1)[1]
+    return "/recall/realtime/" + url.rsplit("/", 1)[1]
 
 
 def test_deleting_a_meeting_the_agent_is_in_makes_it_leave_first(

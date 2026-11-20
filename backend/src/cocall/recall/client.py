@@ -91,7 +91,7 @@ class RecallClient:
         self,
         *,
         meeting_url: str,
-        audio_ingest_url: str,
+        ingest_url: str,
         disclosure_notice: str,
         transcription: RecallTranscription | None = None,
     ) -> BotId:
@@ -116,7 +116,7 @@ class RecallClient:
                 "realtime_endpoints": [
                     {
                         "type": "websocket",
-                        "url": audio_ingest_url,
+                        "url": ingest_url,
                         "events": _realtime_events(transcription),
                     }
                 ],
