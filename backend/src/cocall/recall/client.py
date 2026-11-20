@@ -64,17 +64,25 @@ class _Bot(BaseModel):
 
 
 class RecallClient:
-    def __init__(self, http: httpx.AsyncClient) -> None:
+    """Sends the Agent through Recall. With `transcription`, Recall transcribes each meeting and
+    streams transcripts instead of raw audio."""
+
+    def __init__(
+        self, http: httpx.AsyncClient, transcription: RecallTranscription | None = None
+    ) -> None:
         self._http = http
+        self._transcription = transcription
 
     @classmethod
-    def from_settings(cls, settings: Settings) -> Self:
+    def from_settings(
+        cls, settings: Settings, transcription: RecallTranscription | None = None
+    ) -> Self:
         http = httpx.AsyncClient(
             base_url=settings.recall_region_base_url.rstrip("/") + "/",
             headers={"Authorization": f"Token {settings.recall_api_key.get_secret_value()}"},
             timeout=30.0,
         )
-        return cls(http)
+        return cls(http, transcription)
 
     async def __aenter__(self) -> Self:
         return self
@@ -93,12 +101,10 @@ class RecallClient:
         meeting_url: str,
         ingest_url: str,
         disclosure_notice: str,
-        transcription: RecallTranscription | None = None,
     ) -> BotId:
         """Send the Agent into a meeting, streaming each participant's audio to the ingest URL.
 
         On joining it posts the Disclosure Notice in chat and shows "Transcribing" on camera.
-        With `transcription`, Recall transcribes instead and streams transcripts to that URL.
         """
         body: dict[str, Any] = {
             "meeting_url": meeting_url,
@@ -110,14 +116,14 @@ class RecallClient:
                 "in_call_not_recording": _TRANSCRIBING_IMAGE,
             },
             "recording_config": {
-                **_media_config(transcription),
+                **_media_config(self._transcription),
                 # Zero Data Retention: Recall stores no recording media (issue 01).
                 "retention": None,
                 "realtime_endpoints": [
                     {
                         "type": "websocket",
                         "url": ingest_url,
-                        "events": _realtime_events(transcription),
+                        "events": _realtime_events(self._transcription),
                     }
                 ],
             },

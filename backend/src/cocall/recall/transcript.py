@@ -7,7 +7,6 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
-from cocall.config import Settings
 from cocall.recall.errors import RecallPayloadError
 from cocall.recall.participant import RecallParticipant
 from cocall.transcript.model import MeetingId, Utterance
@@ -68,17 +67,10 @@ SPEECH_ON_EVENT = "participant_events.speech_on"
 
 @dataclass(frozen=True, slots=True)
 class RecallTranscription:
-    """Recall's built-in real-time transcription, the debugging fallback to Sarvam (ADR 0005)."""
+    """Recall's built-in real-time transcription, a debugging fallback (ADR 0005)."""
 
     provider: str
     """A Recall streaming provider key, such as `soniox_streaming` or `deepgram_streaming`."""
-
-    @classmethod
-    def from_settings(cls, settings: Settings) -> "RecallTranscription | None":
-        """None when the meeting is transcribed by our own Sarvam pipeline, the default."""
-        if settings.transcription_source == "sarvam":
-            return None
-        return cls(provider=settings.recall_transcription_provider)
 
     def recording_config(self) -> dict[str, Any]:
         return {

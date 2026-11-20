@@ -91,7 +91,8 @@ def spoken(client: TestClient, meeting_id: UUID) -> list[tuple[str, str]]:
 def test_audio_from_each_participant_is_transcribed_into_the_meetings_transcript(
     client: TestClient,
 ) -> None:
-    meeting_id, ingest_path, _ = join_meeting(client)
+    meeting_id, ingest_path, bot = join_meeting(client)
+    assert "audio_separate_raw" in bot["recording_config"]
 
     with client.websocket_connect(ingest_path) as ws:
         ws.send_text(audio_packet(participant_id=1, name="Asha", pcm=b"Namaste"))

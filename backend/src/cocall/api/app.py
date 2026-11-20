@@ -2,7 +2,6 @@
 
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
 from functools import partial
 
 from fastapi import FastAPI
@@ -23,7 +22,7 @@ from cocall.config import Settings, get_settings
 from cocall.db import create_engine, create_session_factory
 from cocall.llm import AnthropicModel, Model
 from cocall.meetings import MeetingRepository, Meetings
-from cocall.recall import BotId, RecallClient, RecallTranscription
+from cocall.recall import RecallClient, RecallTranscription
 from cocall.speech import SpeechPipeline
 from cocall.transcript.live import LiveTranscripts
 from cocall.transcript.repository import TranscriptRepository
@@ -38,27 +37,6 @@ class InsecureConfigurationError(RuntimeError):
     """The app was asked to run outside development with development-only settings."""
 
 
-@dataclass(frozen=True, slots=True)
-class _RecallBridge:
-    """Sends the Agent through Recall, asking it to transcribe only when that fallback is on."""
-
-    recall: RecallClient
-    transcription: RecallTranscription | None
-
-    async def create_bot(
-        self, *, meeting_url: str, ingest_url: str, disclosure_notice: str
-    ) -> BotId:
-        return await self.recall.create_bot(
-            meeting_url=meeting_url,
-            ingest_url=ingest_url,
-            disclosure_notice=disclosure_notice,
-            transcription=self.transcription,
-        )
-
-    async def leave(self, bot_id: BotId) -> None:
-        await self.recall.leave(bot_id)
-
-
 def create_app(
     settings: Settings | None = None, *, speech: Speech | None = None, model: Model | None = None
 ) -> FastAPI:
@@ -66,7 +44,7 @@ def create_app(
     and `model` to the configured Anthropic model."""
     settings = settings or get_settings()
     _refuse_insecure_settings(settings)
-    transcription = RecallTranscription.from_settings(settings)
+    transcription = _recall_transcription(settings)
     speech = speech or SpeechPipeline.from_settings(settings)
     model = model or AnthropicModel.from_settings(settings)
 
@@ -76,13 +54,13 @@ def create_app(
         session_factory = create_session_factory(engine)
         transcripts = TranscriptRepository(session_factory)
         live = LiveTranscripts()
-        async with RecallClient.from_settings(settings) as recall:
+        async with RecallClient.from_settings(settings, transcription) as recall:
             app.state.services = Services(
                 settings=settings,
                 users=UserRepository(session_factory),
                 meetings=Meetings(
                     MeetingRepository(session_factory),
-                    _RecallBridge(recall, transcription),
+                    recall,
                     ingest_url_for=partial(ingest_url, settings),
                 ),
                 transcripts=transcripts,
@@ -114,6 +92,16 @@ def create_app(
     app.include_router(export_router, prefix=API_PREFIX)
     app.include_router(ingest_router)
     return app
+
+
+def _recall_transcription(settings: Settings) -> RecallTranscription | None:
+    """The one switch (ADR 0005): it configures the bot and how its ingest stream is read.
+
+    None means the default, our own Sarvam pipeline.
+    """
+    if settings.transcription_source == "recall":
+        return RecallTranscription(provider=settings.recall_transcription_provider)
+    return None
 
 
 def _refuse_insecure_settings(settings: Settings) -> None:

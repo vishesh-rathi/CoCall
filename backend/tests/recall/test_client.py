@@ -114,17 +114,17 @@ async def test_create_bot_shows_a_transcribing_image_on_camera_whether_recording
 
 
 @respx.mock
-async def test_create_bot_with_recall_transcription_streams_per_participant_transcripts(
-    client: RecallClient,
-) -> None:
+async def test_create_bot_with_recall_transcription_streams_per_participant_transcripts() -> None:
     route = respx.post(f"{BASE}/bot/").respond(201, json=bot_body())
+    settings = Settings(recall_api_key=SecretStr("test-key"), recall_region_base_url=BASE)
+    transcription = RecallTranscription(provider="deepgram_streaming")
 
-    await client.create_bot(
-        meeting_url="https://meet.google.com/abc-defg-hij",
-        ingest_url="wss://cocall.example/recall/realtime",
-        disclosure_notice=NOTICE,
-        transcription=RecallTranscription(provider="deepgram_streaming"),
-    )
+    async with RecallClient.from_settings(settings, transcription) as client:
+        await client.create_bot(
+            meeting_url="https://meet.google.com/abc-defg-hij",
+            ingest_url="wss://cocall.example/recall/realtime",
+            disclosure_notice=NOTICE,
+        )
 
     body = json.loads(route.calls.last.request.content)
     assert body["chat"]["on_bot_join"]["message"] == NOTICE
@@ -142,20 +142,6 @@ async def test_create_bot_with_recall_transcription_streams_per_participant_tran
             }
         ],
     }
-
-
-def test_sarvam_is_the_default_transcription_source() -> None:
-    assert RecallTranscription.from_settings(Settings()) is None
-
-
-def test_recall_transcription_source_uses_the_configured_provider() -> None:
-    settings = Settings(
-        transcription_source="recall", recall_transcription_provider="soniox_streaming"
-    )
-
-    assert RecallTranscription.from_settings(settings) == RecallTranscription(
-        provider="soniox_streaming"
-    )
 
 
 @respx.mock
