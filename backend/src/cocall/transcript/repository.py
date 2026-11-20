@@ -1,4 +1,5 @@
 import uuid
+from dataclasses import replace
 from datetime import datetime
 
 from sqlalchemy import BigInteger, DateTime, Identity, String, select
@@ -8,7 +9,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Mapped, mapped_column
 
 from cocall.db import Base, SessionFactory
-from cocall.transcript.model import MeetingId, Participant, Transcript, Utterance
+from cocall.transcript.model import (
+    MeetingId,
+    Participant,
+    Transcript,
+    Utterance,
+    UtteranceId,
+)
 
 # meeting_id foreign keys exist in the migrations; the ORM omits them so that
 # transcript does not depend on meetings (see docs/agents/architecture.md).
@@ -51,28 +58,34 @@ class TranscriptRepository:
         self._session_factory = session_factory
 
     async def accept(self, utterance: Utterance) -> None:
+        await self.store(utterance)
+
+    async def store(self, utterance: Utterance) -> Utterance:
+        """Store the Utterance and return it with the id it will be read back with."""
         try:
-            await self._store(utterance)
+            utterance_id = await self._insert(utterance)
         except IntegrityError as error:
             if getattr(error.orig, "sqlstate", None) != _FOREIGN_KEY_VIOLATION:
                 raise
             raise UnknownMeetingError(utterance.meeting_id) from error
+        return replace(utterance, id=utterance_id)
 
-    async def _store(self, utterance: Utterance) -> None:
+    async def _insert(self, utterance: Utterance) -> UtteranceId:
         async with self._session_factory() as session, session.begin():
             participant_id = await _upsert_participant(
                 session, utterance.meeting_id, utterance.participant
             )
-            session.add(
-                _UtteranceRow(
-                    meeting_id=utterance.meeting_id,
-                    participant_id=participant_id,
-                    started_at=utterance.started_at,
-                    ended_at=utterance.ended_at,
-                    text=utterance.text,
-                    language=utterance.language,
-                )
+            row = _UtteranceRow(
+                meeting_id=utterance.meeting_id,
+                participant_id=participant_id,
+                started_at=utterance.started_at,
+                ended_at=utterance.ended_at,
+                text=utterance.text,
+                language=utterance.language,
             )
+            session.add(row)
+            await session.flush()
+            return row.id
 
     async def transcript(self, meeting_id: MeetingId) -> Transcript:
         query = (
@@ -110,4 +123,5 @@ def _to_utterance(row: _UtteranceRow, participant: _ParticipantRow) -> Utterance
         ended_at=row.ended_at,
         text=row.text,
         language=row.language,
+        id=row.id,
     )

@@ -66,7 +66,7 @@ def test_each_meeting_streams_audio_to_its_own_unguessable_ingest_address(
     ingest_urls = [
         bot["recording_config"]["realtime_endpoints"][0]["url"] for bot in bot_requests(recall)
     ]
-    prefix = PUBLIC_BASE.replace("https://", "wss://") + "/recall/audio/"
+    prefix = PUBLIC_BASE.replace("https://", "wss://") + "/recall/realtime/"
     assert all(url.startswith(prefix) for url in ingest_urls)
     tokens = [url.removeprefix(prefix) for url in ingest_urls]
     assert tokens[0] != tokens[1]

@@ -85,3 +85,19 @@ async def test_utterance_for_an_unknown_meeting_is_rejected(
 
     with pytest.raises(UnknownMeetingError):
         await repository.accept(_utterance(uuid4(), ASHA, 0, "Hello?"))
+
+
+async def test_storing_an_utterance_gives_it_the_id_it_is_read_back_with(
+    session_factory: SessionFactory,
+) -> None:
+    meeting_id = await _new_meeting(session_factory)
+    repository = TranscriptRepository(session_factory)
+
+    first = await repository.store(_utterance(meeting_id, ASHA, 0, "Namaste."))
+    second = await repository.store(_utterance(meeting_id, BEN, 3, "Hello."))
+
+    transcript = await repository.transcript(meeting_id)
+    assert first.id is not None
+    assert second.id is not None
+    assert first.id != second.id
+    assert [u.id for u in transcript.utterances] == [first.id, second.id]

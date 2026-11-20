@@ -52,7 +52,7 @@ async def test_create_bot_requests_separate_audio_streamed_to_ingest_without_ret
 
     bot_id = await client.create_bot(
         meeting_url="https://meet.google.com/abc-defg-hij",
-        audio_ingest_url="wss://cocall.example/recall/audio",
+        ingest_url="wss://cocall.example/recall/realtime",
         disclosure_notice=NOTICE,
     )
 
@@ -69,7 +69,7 @@ async def test_create_bot_requests_separate_audio_streamed_to_ingest_without_ret
             "realtime_endpoints": [
                 {
                     "type": "websocket",
-                    "url": "wss://cocall.example/recall/audio",
+                    "url": "wss://cocall.example/recall/realtime",
                     "events": ["audio_separate_raw.data"],
                 }
             ],
@@ -85,7 +85,7 @@ async def test_create_bot_posts_the_disclosure_notice_to_everyone_on_joining(
 
     await client.create_bot(
         meeting_url="https://meet.google.com/abc-defg-hij",
-        audio_ingest_url="wss://cocall.example/recall/audio",
+        ingest_url="wss://cocall.example/recall/realtime",
         disclosure_notice=NOTICE,
     )
 
@@ -101,7 +101,7 @@ async def test_create_bot_shows_a_transcribing_image_on_camera_whether_recording
 
     await client.create_bot(
         meeting_url="https://meet.google.com/abc-defg-hij",
-        audio_ingest_url="wss://cocall.example/recall/audio",
+        ingest_url="wss://cocall.example/recall/realtime",
         disclosure_notice=NOTICE,
     )
 
@@ -121,7 +121,7 @@ async def test_create_bot_with_recall_transcription_streams_per_participant_tran
 
     await client.create_bot(
         meeting_url="https://meet.google.com/abc-defg-hij",
-        audio_ingest_url="wss://cocall.example/recall/audio",
+        ingest_url="wss://cocall.example/recall/realtime",
         disclosure_notice=NOTICE,
         transcription=RecallTranscription(provider="deepgram_streaming"),
     )
@@ -137,7 +137,7 @@ async def test_create_bot_with_recall_transcription_streams_per_participant_tran
         "realtime_endpoints": [
             {
                 "type": "websocket",
-                "url": "wss://cocall.example/recall/audio",
+                "url": "wss://cocall.example/recall/realtime",
                 "events": ["transcript.data", "participant_events.speech_on"],
             }
         ],
@@ -224,7 +224,7 @@ async def test_error_responses_raise_with_status_and_body(client: RecallClient) 
     with pytest.raises(RecallApiError) as raised:
         await client.create_bot(
             meeting_url="https://meet.google.com/x",
-            audio_ingest_url="wss://x",
+            ingest_url="wss://x",
             disclosure_notice=NOTICE,
         )
 
@@ -239,7 +239,7 @@ async def test_an_unreachable_recall_raises_a_recall_error(client: RecallClient)
     with pytest.raises(RecallError):
         await client.create_bot(
             meeting_url="https://meet.google.com/x",
-            audio_ingest_url="wss://x",
+            ingest_url="wss://x",
             disclosure_notice=NOTICE,
         )
 

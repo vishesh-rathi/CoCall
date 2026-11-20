@@ -8,8 +8,11 @@ from fastapi import Depends, HTTPException, Request, status
 from starlette.requests import HTTPConnection
 
 from cocall.accounts import User, UserRepository
+from cocall.api.transcription import IngestSession
 from cocall.config import Settings
 from cocall.meetings import Meetings
+from cocall.transcript.live import LiveTranscripts
+from cocall.transcript.repository import TranscriptRepository
 
 SESSION_USER_KEY = "user_id"
 
@@ -19,6 +22,9 @@ class Services:
     settings: Settings
     users: UserRepository
     meetings: Meetings
+    transcripts: TranscriptRepository
+    live: LiveTranscripts
+    ingest: IngestSession
 
 
 def get_services(connection: HTTPConnection) -> Services:
