@@ -7,7 +7,7 @@ import respx
 from pydantic import SecretStr
 
 from cocall.config import Settings
-from cocall.recall import BotStatus, RecallApiError, RecallClient
+from cocall.recall import BotStatus, RecallApiError, RecallClient, RecallTranscription
 
 BASE = "https://ap-northeast-1.recall.ai/api/v1"
 BOT_ID = "8f1f4c1e-0d6b-4a4e-9a57-1c2f0f0b9a10"
@@ -62,6 +62,48 @@ async def test_create_bot_requests_separate_audio_streamed_to_ingest_without_ret
             ],
         },
     }
+
+
+@respx.mock
+async def test_create_bot_with_recall_transcription_streams_per_participant_transcripts(
+    client: RecallClient,
+) -> None:
+    route = respx.post(f"{BASE}/bot/").respond(201, json=bot_body())
+
+    await client.create_bot(
+        meeting_url="https://meet.google.com/abc-defg-hij",
+        audio_ingest_url="wss://cocall.example/recall/audio",
+        transcription=RecallTranscription(provider="deepgram_streaming"),
+    )
+
+    assert json.loads(route.calls.last.request.content)["recording_config"] == {
+        "transcript": {
+            "provider": {"deepgram_streaming": {}},
+            "diarization": {"use_separate_streams_when_available": True},
+        },
+        "retention": None,
+        "realtime_endpoints": [
+            {
+                "type": "websocket",
+                "url": "wss://cocall.example/recall/audio",
+                "events": ["transcript.data", "participant_events.speech_on"],
+            }
+        ],
+    }
+
+
+def test_sarvam_is_the_default_transcription_source() -> None:
+    assert RecallTranscription.from_settings(Settings()) is None
+
+
+def test_recall_transcription_source_uses_the_configured_provider() -> None:
+    settings = Settings(
+        transcription_source="recall", recall_transcription_provider="soniox_streaming"
+    )
+
+    assert RecallTranscription.from_settings(settings) == RecallTranscription(
+        provider="soniox_streaming"
+    )
 
 
 @respx.mock
