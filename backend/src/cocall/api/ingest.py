@@ -5,7 +5,6 @@ It carries either raw audio or Recall's transcripts, depending on the transcript
 
 import logging
 
-import anyio
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, status
 
 from cocall.api.deps import get_services
@@ -29,10 +28,9 @@ ingest_router = APIRouter()
 @ingest_router.websocket(INGEST_PATH + "/{ingest_token}")
 async def recall_realtime(websocket: WebSocket, ingest_token: str) -> None:
     services = get_services(websocket)
-    meetings = services.meetings
-    meeting = await meetings.ingest_opened(ingest_token)
+    meeting = await services.meetings.ingest_opened(ingest_token)
     if meeting is None:
-        logger.warning("Refused a Recall ingest connection with an unknown token")
+        logger.warning("Refused a Recall ingest connection: unknown token or meeting over")
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return
     await websocket.accept()
@@ -41,11 +39,8 @@ async def recall_realtime(websocket: WebSocket, ingest_token: str) -> None:
             while True:
                 await handle(await _receive_message(websocket))
     except WebSocketDisconnect:
+        # The meeting's status follows the Agent, not this connection, which may reconnect.
         logger.info("Recall ingest for meeting %s closed", meeting.id)
-    finally:
-        # Even a cancelled connection (server shutdown) must not leave the meeting in call.
-        with anyio.CancelScope(shield=True):
-            await meetings.ingest_closed(meeting.id)
 
 
 async def _receive_message(websocket: WebSocket) -> str | bytes:

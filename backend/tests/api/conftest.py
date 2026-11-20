@@ -29,6 +29,8 @@ def make_settings(database_url: str, **overrides: Any) -> Settings:
         "google_oauth_client_id": "google-client-id",
         "google_oauth_client_secret": SecretStr("google-client-secret"),
         "session_secret": SecretStr("a-test-session-secret"),
+        # Bots are checked only by tests that fake Recall's status endpoint and opt in.
+        "bot_status_poll_s": 3600.0,
     }
     return Settings(**(values | overrides))
 

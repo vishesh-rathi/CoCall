@@ -2,7 +2,17 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, ForeignKey, String, delete, exists, func, select, update
+from sqlalchemy import (
+    DateTime,
+    ForeignKey,
+    String,
+    case,
+    delete,
+    exists,
+    func,
+    select,
+    update,
+)
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import NoResultFound
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,6 +22,8 @@ from cocall.accounts import User, UserId, normalize_email
 from cocall.db import Base, SessionFactory
 from cocall.meetings.model import Meeting, MeetingStatus, Platform
 from cocall.transcript.model import MeetingId
+
+_ACTIVE = (MeetingStatus.JOINING.value, MeetingStatus.IN_CALL.value)
 
 # owner_id's foreign key to users exists in the migrations; the ORM leaves it out so that
 # meetings needs only accounts' model and email rule, not its tables.
@@ -109,20 +121,48 @@ class MeetingRepository:
     async def set_status(self, meeting_id: MeetingId, status: MeetingStatus) -> Meeting:
         return await self._update(meeting_id, status=status.value)
 
-    async def call_started(self, meeting_id: MeetingId, at: datetime) -> Meeting:
-        return await self._update(
-            meeting_id,
-            status=MeetingStatus.IN_CALL.value,
-            started_at=func.coalesce(_MeetingRow.started_at, at),
-            ended_at=None,
+    async def active(self) -> list[Meeting]:
+        """Meetings whose Agent was sent and hasn't left yet: joining or in call."""
+        query = select(_MeetingRow).where(
+            _MeetingRow.status.in_(_ACTIVE), _MeetingRow.bot_id.is_not(None)
         )
+        async with self._session_factory() as session:
+            rows = (await session.execute(query)).scalars().all()
+        return [row.to_meeting() for row in rows]
 
-    async def call_ended(self, meeting_id: MeetingId, at: datetime) -> None:
-        """Mark the meeting ended; a no-op if it has been deleted meanwhile."""
+    async def call_started(self, meeting_id: MeetingId, at: datetime) -> Meeting:
+        """Mark the meeting in call, unless it has already ended or failed."""
         statement = (
             update(_MeetingRow)
-            .where(_MeetingRow.id == meeting_id)
-            .values(status=MeetingStatus.ENDED.value, ended_at=at)
+            .where(
+                _MeetingRow.id == meeting_id,
+                _MeetingRow.status.in_((MeetingStatus.CREATED.value, *_ACTIVE)),
+            )
+            .values(
+                status=MeetingStatus.IN_CALL.value,
+                started_at=func.coalesce(_MeetingRow.started_at, at),
+            )
+        )
+        async with self._session_factory() as session, session.begin():
+            await session.execute(statement)
+            return await _reload(session, meeting_id)
+
+    async def agent_left(self, meeting_id: MeetingId, at: datetime) -> None:
+        """Ended if the Agent was in the call, failed if it never got in; a no-op once over."""
+        status = case(
+            (_MeetingRow.status == MeetingStatus.IN_CALL.value, MeetingStatus.ENDED.value),
+            else_=MeetingStatus.FAILED.value,
+        )
+        await self._finish(meeting_id, status=status, ended_at=at)
+
+    async def agent_failed(self, meeting_id: MeetingId, at: datetime) -> None:
+        await self._finish(meeting_id, status=MeetingStatus.FAILED.value, ended_at=at)
+
+    async def _finish(self, meeting_id: MeetingId, **values: Any) -> None:
+        statement = (
+            update(_MeetingRow)
+            .where(_MeetingRow.id == meeting_id, _MeetingRow.status.in_(_ACTIVE))
+            .values(**values)
         )
         async with self._session_factory() as session, session.begin():
             await session.execute(statement)

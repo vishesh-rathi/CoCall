@@ -4,6 +4,7 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from functools import partial
 
+import anyio
 from fastapi import FastAPI
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -54,24 +55,34 @@ def create_app(
         session_factory = create_session_factory(engine)
         transcripts = TranscriptRepository(session_factory)
         live = LiveTranscripts()
-        async with RecallClient.from_settings(settings, transcription) as recall:
-            app.state.services = Services(
-                settings=settings,
-                users=UserRepository(session_factory),
-                meetings=Meetings(
+        try:
+            async with (
+                RecallClient.from_settings(settings, transcription) as recall,
+                anyio.create_task_group() as background,
+            ):
+                meetings = Meetings(
                     MeetingRepository(session_factory),
                     recall,
                     ingest_url_for=partial(ingest_url, settings),
-                ),
-                transcripts=transcripts,
-                live=live,
-                ingest=ingest_session(transcription, speech, StoredThenPushed(transcripts, live)),
-                model=model,
-            )
-            try:
-                yield
-            finally:
-                await engine.dispose()
+                )
+                app.state.services = Services(
+                    settings=settings,
+                    users=UserRepository(session_factory),
+                    meetings=meetings,
+                    transcripts=transcripts,
+                    live=live,
+                    ingest=ingest_session(
+                        transcription, speech, StoredThenPushed(transcripts, live)
+                    ),
+                    model=model,
+                )
+                background.start_soon(meetings.follow_agents, settings.bot_status_poll_s)
+                try:
+                    yield
+                finally:
+                    background.cancel_scope.cancel()
+        finally:
+            await engine.dispose()
 
     app = FastAPI(title="CoCall", lifespan=lifespan)
     app.add_middleware(

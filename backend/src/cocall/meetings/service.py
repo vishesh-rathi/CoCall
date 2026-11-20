@@ -1,4 +1,4 @@
-"""Meeting use cases: join, see, share with Delegates, delete, and the ingest stream's lifecycle."""
+"""Meeting use cases: join, see, share with Delegates, delete, and following the Agent's status."""
 
 import logging
 import secrets
@@ -7,7 +7,10 @@ from datetime import UTC, datetime
 from typing import Protocol
 from urllib.parse import urlsplit
 
+import anyio
+
 from cocall.accounts import User
+from cocall.bridge import BotPhase
 from cocall.meetings.access import can_manage, can_view
 from cocall.meetings.disclosure import disclosure_notice
 from cocall.meetings.model import Meeting, MeetingStatus, Platform
@@ -27,12 +30,19 @@ _PLATFORM_HOSTS: dict[str, Platform] = {
 }
 
 
+_OVER = (MeetingStatus.ENDED, MeetingStatus.FAILED)
+_GONE = (BotPhase.LEFT, BotPhase.FAILED)
+
+
 class MeetingBridge(Protocol):
-    """Sends the Agent into a meeting; Recall is the one implementation (ADR 0001)."""
+    """Sends the Agent into a meeting and reports on it; Recall is the one implementation
+    (ADR 0001). Its own report of the bot is the source of truth for the meeting's status."""
 
     async def create_bot(
         self, *, meeting_url: str, ingest_url: str, disclosure_notice: str
     ) -> str: ...
+
+    async def bot_phase(self, bot_id: str) -> BotPhase: ...
 
     async def leave(self, bot_id: str) -> None: ...
 
@@ -137,26 +147,71 @@ class Meetings:
         return meeting
 
     async def _send_agent_away(self, meeting: Meeting) -> None:
+        """Ask the Agent to leave unless the bridge says it already has.
+
+        Only an Agent in the call keeps the meeting by failing to leave: a joining one may
+        already have given up (waiting-room timeout), and its ingest token dies with the meeting.
+        """
         if meeting.bot_id is None:
             return
-        if meeting.status == MeetingStatus.IN_CALL:
-            await self._bridge.leave(meeting.bot_id)
-            return
-        if meeting.status != MeetingStatus.JOINING:
-            return
-        # A joining Agent may already have given up (waiting-room timeout), so a failure here
-        # must not make the meeting undeletable; its ingest token dies with the meeting anyway.
+        phase = BotPhase.UNKNOWN
         try:
+            phase = await self._bridge.bot_phase(meeting.bot_id)
+            if phase in _GONE:
+                return
             await self._bridge.leave(meeting.bot_id)
         except Exception:
+            if meeting.status == MeetingStatus.IN_CALL or phase == BotPhase.IN_CALL:
+                raise
             logger.warning("Agent for meeting %s didn't confirm leaving", meeting.id, exc_info=True)
 
-    async def ingest_opened(self, ingest_token: str) -> Meeting | None:
-        """The meeting an ingest connection belongs to, now in call; None for an unknown token."""
-        meeting = await self._repository.by_ingest_token(ingest_token)
-        if meeting is None:
-            return None
-        return await self._repository.call_started(meeting.id, datetime.now(UTC))
+    async def follow_agents(self, interval_s: float) -> None:
+        """Keep each active meeting's status in step with its Agent, until cancelled.
 
-    async def ingest_closed(self, meeting_id: MeetingId) -> None:
-        await self._repository.call_ended(meeting_id, datetime.now(UTC))
+        Polled rather than pushed: Recall's status webhooks need per-region dashboard setup.
+        Meetings are read afresh each round, so those active before a restart are followed too.
+        """
+        while True:
+            await anyio.sleep(interval_s)
+            try:
+                await self._follow_agents_once()
+            except Exception:
+                # A failed round (database unreachable, meeting deleted meanwhile) must not stop
+                # the following; the next round reads everything afresh.
+                logger.exception("Couldn't follow the Agents this round")
+
+    async def _follow_agents_once(self) -> None:
+        async with anyio.create_task_group() as checks:
+            for meeting in await self._repository.active():
+                checks.start_soon(self._follow_agent, meeting)
+
+    async def _follow_agent(self, meeting: Meeting) -> None:
+        if meeting.bot_id is None:
+            return
+        try:
+            phase = await self._bridge.bot_phase(meeting.bot_id)
+        except Exception:
+            # One unreachable bot must not stop the others' checks.
+            logger.warning("Couldn't check the Agent of meeting %s", meeting.id, exc_info=True)
+            return
+        now = datetime.now(UTC)
+        match phase:
+            case BotPhase.IN_CALL:
+                await self._repository.call_started(meeting.id, now)
+            case BotPhase.LEFT:
+                await self._repository.agent_left(meeting.id, now)
+            case BotPhase.FAILED:
+                await self._repository.agent_failed(meeting.id, now)
+            case BotPhase.JOINING | BotPhase.UNKNOWN:
+                pass
+
+    async def ingest_opened(self, ingest_token: str) -> Meeting | None:
+        """The meeting an ingest connection belongs to, now in call.
+
+        None for an unknown token or a meeting already over: a meeting's status never goes back.
+        """
+        meeting = await self._repository.by_ingest_token(ingest_token)
+        if meeting is None or meeting.status in _OVER:
+            return None
+        meeting = await self._repository.call_started(meeting.id, datetime.now(UTC))
+        return None if meeting.status in _OVER else meeting

@@ -1,5 +1,5 @@
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
@@ -26,14 +26,24 @@ def an_email() -> str:
 
 @pytest.fixture
 def recall() -> Iterator[respx.MockRouter]:
+    """Recall, with every bot in the call; routes[1] is leaving and routes[2] its status."""
     with respx.mock(base_url=RECALL_BASE, assert_all_called=False) as router:
         router.post("/bot/").mock(side_effect=a_new_bot)
         router.post(path__regex=r"/bot/[^/]+/leave_call/$").respond(200, json={})
+        router.get(path__regex=r"/bot/[^/]+/$").mock(side_effect=bot_reporting("in_call_recording"))
         yield router
 
 
 def a_new_bot(_request: httpx.Request) -> httpx.Response:
     return httpx.Response(201, json={"id": str(uuid4()), "status_changes": []})
+
+
+def bot_reporting(*codes: str) -> Callable[[httpx.Request], httpx.Response]:
+    def report(_request: httpx.Request) -> httpx.Response:
+        changes = [{"code": code, "sub_code": None} for code in codes]
+        return httpx.Response(200, json={"id": str(uuid4()), "status_changes": changes})
+
+    return report
 
 
 def owner_joins(client: TestClient) -> dict[str, Any]:
@@ -186,6 +196,7 @@ def test_deleting_a_meeting_the_agent_is_still_joining_asks_it_to_leave(
     client: TestClient, recall: respx.MockRouter
 ) -> None:
     meeting = owner_joins(client)
+    recall.routes[2].mock(side_effect=bot_reporting("joining_call", "in_waiting_room"))
 
     response = client.delete(f"/api/meetings/{meeting['id']}")
 
@@ -197,6 +208,7 @@ def test_a_joining_agent_that_cannot_be_reached_does_not_block_deletion(
     client: TestClient, recall: respx.MockRouter
 ) -> None:
     meeting = owner_joins(client)
+    recall.routes[2].mock(side_effect=bot_reporting("joining_call"))
     recall.routes[1].respond(400, text="bot is not in a call")
 
     response = client.delete(f"/api/meetings/{meeting['id']}")
@@ -234,3 +246,30 @@ def test_if_the_agent_cannot_be_made_to_leave_a_live_call_the_meeting_is_kept(
 
     assert response.status_code == 502
     assert kept.json()["status"] == "in_call"
+
+
+def test_deleting_a_meeting_whose_agent_already_left_does_not_ask_it_to_leave(
+    client: TestClient, recall: respx.MockRouter
+) -> None:
+    meeting = owner_joins(client)
+    recall.routes[2].mock(side_effect=bot_reporting("joining_call", "in_call_recording", "done"))
+
+    response = client.delete(f"/api/meetings/{meeting['id']}")
+
+    assert response.status_code == 204
+    assert not recall.routes[1].called
+
+
+def test_if_recall_cannot_say_where_an_agent_in_the_call_is_the_meeting_is_kept(
+    client: TestClient, recall: respx.MockRouter
+) -> None:
+    meeting = owner_joins(client)
+    recall.routes[2].respond(503, text="unavailable")
+
+    with client.websocket_connect(ingest_path(recall)) as ws:
+        ws.send_text(audio_packet())
+        response = client.delete(f"/api/meetings/{meeting['id']}")
+        kept = client.get(f"/api/meetings/{meeting['id']}")
+
+    assert response.status_code == 502
+    assert kept.status_code == 200

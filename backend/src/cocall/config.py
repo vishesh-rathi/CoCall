@@ -18,6 +18,8 @@ class Settings(BaseSettings):
 
     recall_api_key: SecretStr = SecretStr("")
     recall_region_base_url: str = "https://ap-northeast-1.recall.ai/api/v1"
+    bot_status_poll_s: float = 10.0
+    """How often each joining or in-call meeting's bot is checked; it sets the meeting status."""
 
     transcription_source: Literal["sarvam", "recall"] = "sarvam"
     """`recall` switches to Recall's built-in transcription, for debugging only (ADR 0005)."""

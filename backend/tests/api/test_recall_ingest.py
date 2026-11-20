@@ -113,18 +113,15 @@ def test_utterances_finalized_as_the_call_ends_are_kept(settings: Settings) -> N
         assert spoken(client, meeting_id) == [("Asha", "Last words")]
 
 
-def test_the_meeting_is_in_call_while_audio_streams_and_ended_after(client: TestClient) -> None:
+def test_audio_arriving_shows_the_meeting_is_in_call(client: TestClient) -> None:
     meeting_id, ingest_path, _ = join_meeting(client)
 
     with client.websocket_connect(ingest_path) as ws:
         ws.send_text(audio_packet())
         during = client.get(f"/api/meetings/{meeting_id}").json()
 
-    after = client.get(f"/api/meetings/{meeting_id}").json()
     assert during["status"] == "in_call"
     assert during["started_at"] is not None
-    assert after["status"] == "ended"
-    assert after["ended_at"] is not None
 
 
 def test_a_connection_with_an_unknown_token_is_refused(client: TestClient) -> None:

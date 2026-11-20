@@ -4,32 +4,36 @@ import base64
 from dataclasses import dataclass
 from importlib.resources import files
 from types import TracebackType
-from typing import Any, Literal, Self
+from typing import Any, Self
 
 import httpx
 from pydantic import BaseModel
 
+from cocall.bridge import BotPhase
 from cocall.config import Settings
 from cocall.recall.errors import RecallApiError, RecallUnavailableError
 from cocall.recall.transcript import RecallTranscription
 
 type BotId = str
-type BotPhase = Literal["joining", "in call", "leaving", "done", "unknown"]
 
 AGENT_NAME = "CoCall"
 AUDIO_EVENT = "audio_separate_raw.data"
 
-# Recall may add status codes without notice, so unknown codes map to "unknown" rather than fail.
+# Recall may add status codes without notice, so unknown codes map to UNKNOWN rather than fail.
 _PHASES: dict[str, BotPhase] = {
-    "joining_call": "joining",
-    "in_waiting_room": "joining",
-    "in_call_not_recording": "in call",
-    "recording_permission_allowed": "in call",
-    "recording_permission_denied": "in call",
-    "in_call_recording": "in call",
-    "call_ended": "leaving",
-    "fatal": "done",
-    "done": "done",
+    "ready": BotPhase.JOINING,
+    "joining_call": BotPhase.JOINING,
+    "in_waiting_room": BotPhase.JOINING,
+    "in_call_not_recording": BotPhase.IN_CALL,
+    "recording_permission_allowed": BotPhase.IN_CALL,
+    "recording_permission_denied": BotPhase.IN_CALL,
+    "in_call_recording": BotPhase.IN_CALL,
+    "call_ended": BotPhase.LEFT,
+    "done": BotPhase.LEFT,
+    "analysis_done": BotPhase.LEFT,
+    "analysis_failed": BotPhase.LEFT,
+    "media_expired": BotPhase.LEFT,
+    "fatal": BotPhase.FAILED,
 }
 
 
@@ -40,7 +44,7 @@ class BotStatus:
 
     @property
     def phase(self) -> BotPhase:
-        return _PHASES.get(self.code, "unknown")
+        return _PHASES.get(self.code, BotPhase.UNKNOWN)
 
 
 _JOINING = BotStatus(code="joining_call", sub_code=None)
@@ -137,6 +141,9 @@ class RecallClient:
             return _JOINING
         latest = bot.status_changes[-1]
         return BotStatus(code=latest.code, sub_code=latest.sub_code)
+
+    async def bot_phase(self, bot_id: BotId) -> BotPhase:
+        return (await self.bot_status(bot_id)).phase
 
     async def leave(self, bot_id: BotId) -> None:
         await self._request("POST", f"bot/{bot_id}/leave_call/")

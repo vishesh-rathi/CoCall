@@ -8,6 +8,7 @@ import pytest
 import respx
 from pydantic import SecretStr
 
+from cocall.bridge import BotPhase
 from cocall.config import Settings
 from cocall.recall import (
     BotStatus,
@@ -153,33 +154,31 @@ async def test_bot_status_is_the_latest_status_change(client: RecallClient) -> N
     status = await client.bot_status(BOT_ID)
 
     assert status == BotStatus(code="in_call_recording", sub_code=None)
-    assert status.phase == "in call"
+    assert status.phase is BotPhase.IN_CALL
 
 
 @respx.mock
 async def test_bot_with_no_status_changes_yet_is_joining(client: RecallClient) -> None:
     respx.get(f"{BASE}/bot/{BOT_ID}/").respond(200, json=bot_body())
 
-    status = await client.bot_status(BOT_ID)
-
-    assert status.phase == "joining"
+    assert await client.bot_phase(BOT_ID) is BotPhase.JOINING
 
 
 @pytest.mark.parametrize(
     ("code", "phase"),
     [
-        ("joining_call", "joining"),
-        ("in_waiting_room", "joining"),
-        ("in_call_not_recording", "in call"),
-        ("in_call_recording", "in call"),
-        ("call_ended", "leaving"),
-        ("fatal", "done"),
-        ("done", "done"),
-        ("some_future_code", "unknown"),
+        ("joining_call", BotPhase.JOINING),
+        ("in_waiting_room", BotPhase.JOINING),
+        ("in_call_not_recording", BotPhase.IN_CALL),
+        ("in_call_recording", BotPhase.IN_CALL),
+        ("call_ended", BotPhase.LEFT),
+        ("done", BotPhase.LEFT),
+        ("fatal", BotPhase.FAILED),
+        ("some_future_code", BotPhase.UNKNOWN),
     ],
 )
-def test_status_codes_map_to_phases(code: str, phase: str) -> None:
-    assert BotStatus(code=code, sub_code=None).phase == phase
+def test_status_codes_map_to_phases(code: str, phase: BotPhase) -> None:
+    assert BotStatus(code=code, sub_code=None).phase is phase
 
 
 @respx.mock
