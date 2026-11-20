@@ -6,3 +6,4 @@ Recall's built-in real-time providers don't include Sarvam, and Hinglish and Ind
 
 - We need a pool of Sarvam connections, and plan-level limits on concurrent connections apply. Those limits are unpublished, so check them on the Sarvam dashboard.
 - Recall's native Pipecat integration only passes mixed audio, so it serves the voice loop and not the Transcript.
+- We use Sarvam's realtime endpoint (`/speech-to-text-realtime/ws`, `saaras:v4`, `language_code=auto`, `mode=codemix`) with `endpointing=manual`. Our own speech detection decides where each Utterance starts and ends, so Utterance timing comes from Recall's timestamps. Keyterms are supported on this endpoint for `saaras:v4` (confirmed in Sarvam's docs on 2026-11-20).

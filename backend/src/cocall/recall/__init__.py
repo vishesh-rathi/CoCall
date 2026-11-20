@@ -8,6 +8,7 @@ from cocall.recall.errors import (
     RecallPayloadError,
     RecallUnavailableError,
 )
+from cocall.recall.transcript import RecallTranscription, RecallTranscriptReader
 
 __all__ = [
     "BotId",
@@ -17,6 +18,8 @@ __all__ = [
     "RecallClient",
     "RecallError",
     "RecallPayloadError",
+    "RecallTranscriptReader",
+    "RecallTranscription",
     "RecallUnavailableError",
     "parse_audio_packet",
 ]

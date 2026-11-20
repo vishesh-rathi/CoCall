@@ -8,23 +8,18 @@ from typing import Literal
 from pydantic import BaseModel, ValidationError
 
 from cocall.recall.errors import RecallPayloadError
+from cocall.recall.participant import RecallParticipant
 from cocall.speech.model import AudioChunk
-from cocall.transcript.model import Participant
 
 
 class _Timestamp(BaseModel):
     absolute: datetime
 
 
-class _Participant(BaseModel):
-    id: int
-    name: str | None
-
-
 class _AudioData(BaseModel):
     buffer: str
     timestamp: _Timestamp
-    participant: _Participant
+    participant: RecallParticipant
 
 
 class _Envelope(BaseModel):
@@ -46,12 +41,7 @@ def parse_audio_packet(message: str | bytes) -> AudioChunk:
 
     audio = packet.data.data
     return AudioChunk(
-        participant=_to_participant(audio.participant),
+        participant=audio.participant.to_participant(),
         captured_at=audio.timestamp.absolute,
         pcm=pcm,
     )
-
-
-def _to_participant(participant: _Participant) -> Participant:
-    key = str(participant.id)
-    return Participant(key=key, name=participant.name or f"Participant {key}")

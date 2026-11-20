@@ -11,6 +11,7 @@ from pydantic import BaseModel
 
 from cocall.config import Settings
 from cocall.recall.errors import RecallApiError, RecallUnavailableError
+from cocall.recall.transcript import RecallTranscription
 
 type BotId = str
 type BotPhase = Literal["joining", "in call", "leaving", "done", "unknown"]
@@ -87,11 +88,17 @@ class RecallClient:
         await self._http.aclose()
 
     async def create_bot(
-        self, *, meeting_url: str, audio_ingest_url: str, disclosure_notice: str
+        self,
+        *,
+        meeting_url: str,
+        audio_ingest_url: str,
+        disclosure_notice: str,
+        transcription: RecallTranscription | None = None,
     ) -> BotId:
         """Send the Agent into a meeting, streaming each participant's audio to the ingest URL.
 
         On joining it posts the Disclosure Notice in chat and shows "Transcribing" on camera.
+        With `transcription`, Recall transcribes instead and streams transcripts to that URL.
         """
         body: dict[str, Any] = {
             "meeting_url": meeting_url,
@@ -103,11 +110,15 @@ class RecallClient:
                 "in_call_not_recording": _TRANSCRIBING_IMAGE,
             },
             "recording_config": {
-                "audio_separate_raw": {},
+                **_media_config(transcription),
                 # Zero Data Retention: Recall stores no recording media (issue 01).
                 "retention": None,
                 "realtime_endpoints": [
-                    {"type": "websocket", "url": audio_ingest_url, "events": [AUDIO_EVENT]}
+                    {
+                        "type": "websocket",
+                        "url": audio_ingest_url,
+                        "events": _realtime_events(transcription),
+                    }
                 ],
             },
         }
@@ -140,3 +151,15 @@ class RecallClient:
         if response.is_error:
             raise RecallApiError(response.status_code, response.text)
         return response
+
+
+def _media_config(transcription: RecallTranscription | None) -> dict[str, Any]:
+    if transcription is None:
+        return {"audio_separate_raw": {}}
+    return transcription.recording_config()
+
+
+def _realtime_events(transcription: RecallTranscription | None) -> list[str]:
+    if transcription is None:
+        return [AUDIO_EVENT]
+    return transcription.realtime_events

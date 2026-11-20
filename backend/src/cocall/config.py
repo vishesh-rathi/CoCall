@@ -18,8 +18,13 @@ class Settings(BaseSettings):
     recall_api_key: SecretStr = SecretStr("")
     recall_region_base_url: str = "https://ap-northeast-1.recall.ai/api/v1"
 
+    transcription_source: Literal["sarvam", "recall"] = "sarvam"
+    """`recall` switches to Recall's built-in transcription, for debugging only (ADR 0005)."""
+    recall_transcription_provider: str = "soniox_streaming"
+
     sarvam_api_key: SecretStr = SecretStr("")
     sarvam_max_concurrent_streams: int = 20
+    sarvam_stt_ws_url: str = "wss://api.sarvam.ai/speech-to-text-realtime/ws"
 
     anthropic_api_key: SecretStr = SecretStr("")
 
