@@ -9,10 +9,12 @@ from fastapi import FastAPI
 from starlette.middleware.sessions import SessionMiddleware
 
 from cocall.accounts import UserRepository
-from cocall.api.auth import auth_router
+from cocall.api.auth import dev_router
+from cocall.api.auth import router as auth_router
 from cocall.api.deps import Services
 from cocall.api.export import router as export_router
-from cocall.api.google import google_router
+from cocall.api.google import GoogleSignIn
+from cocall.api.google import router as google_router
 from cocall.api.ingest import ingest_router, ingest_url
 from cocall.api.meetings import router as meetings_router
 from cocall.api.transcript import router as transcript_router
@@ -102,8 +104,11 @@ def create_app(
         same_site="lax",
         https_only=settings.app_env == "production",
     )
-    app.include_router(auth_router(settings), prefix=API_PREFIX)
-    app.include_router(google_router(settings), prefix=API_PREFIX)
+    app.state.google = GoogleSignIn.from_settings(settings)
+    app.include_router(auth_router, prefix=API_PREFIX)
+    if settings.app_env == "development":
+        app.include_router(dev_router, prefix=API_PREFIX)
+    app.include_router(google_router, prefix=API_PREFIX)
     app.include_router(meetings_router, prefix=API_PREFIX)
     app.include_router(transcript_router, prefix=API_PREFIX)
     app.include_router(export_router, prefix=API_PREFIX)

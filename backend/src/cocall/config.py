@@ -8,7 +8,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=(".env", "../.env"), extra="ignore")
 
-    app_env: Literal["development", "test", "production"] = "development"
+    app_env: Literal["development", "test", "production"] = "production"
+    """Safe default: only an explicit `development` allows dev sign-in and placeholder secrets."""
     database_url: str = "postgresql+asyncpg://cocall:cocall@localhost:5432/cocall"
     # Where Recall reaches the backend (the ingest websocket); a tunnel in local development.
     public_base_url: str = "http://localhost:8000"
@@ -32,6 +33,7 @@ class Settings(BaseSettings):
     frontier_model: str = "claude-sonnet-5-5"
     """Verdicts, Q&A, Asks, Artifacts and the Clean Export."""
 
+    google_discovery_url: str = "https://accounts.google.com/.well-known/openid-configuration"
     google_oauth_client_id: str = ""
     google_oauth_client_secret: SecretStr = SecretStr("")
     session_secret: SecretStr = SecretStr("change-me")
