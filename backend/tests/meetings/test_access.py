@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 from cocall.accounts import User
-from cocall.meetings.access import can_view
+from cocall.meetings.access import can_manage, can_view
 from cocall.meetings.model import Meeting, MeetingStatus, Platform
 
 OWNER = User(id=uuid4(), email="asha@example.com", name="Asha")
@@ -35,3 +35,11 @@ def test_a_delegate_can_view_the_meeting_whatever_the_case_of_their_email() -> N
 
 def test_anyone_else_cannot_view_the_meeting() -> None:
     assert not can_view(STRANGER, a_meeting(delegate_emails=frozenset({"ravi@example.com"})))
+
+
+def test_only_the_owner_can_manage_the_meeting() -> None:
+    meeting = a_meeting(delegate_emails=frozenset({"ravi@example.com"}))
+
+    assert can_manage(OWNER, meeting)
+    assert not can_manage(DELEGATE, meeting)
+    assert not can_manage(STRANGER, meeting)

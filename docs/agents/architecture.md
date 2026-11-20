@@ -26,7 +26,7 @@ panel/           Next.js Companion Panel; talks only to the backend API, through
 - `transcript.model` and `speech.model` are the shared vocabulary. They depend on nothing.
 - `speech` and `recall` don't know about each other. `api` wires the pieces together: Recall audio comes in, is parsed into `AudioChunk`s by `recall`, transcribed into `Utterance`s by `speech`, and passed to an `UtteranceSink`.
 - Each source of Utterances, whether the Sarvam pipeline or Recall's built-in transcription fallback, delivers to an `UtteranceSink`. Storage and live push to the Panel are sinks, composed in `api`.
-- `meetings` owns authorization (`Owner` and `Delegate`). Every Panel-facing route and websocket asks `meetings` before returning Transcript data (ADR 0002). The one check is `meetings.access.can_view`; routes reach it through `Meetings.visible_to` and `Meetings.get_for`, which answer 404 alike for missing and forbidden meetings.
+- `meetings` owns authorization (`Owner` and `Delegate`). Every Panel-facing route and websocket asks `meetings` before returning Transcript data (ADR 0002). The one check is `meetings.access.can_view`; routes reach it through `Meetings.visible_to` and `Meetings.get_for`, which answer 404 alike for missing and forbidden meetings. Owner-only operations (managing Delegates, deleting) also pass `meetings.access.can_manage`; a Delegate who fails it gets 403.
 
 ## Runtime flow (L1)
 
