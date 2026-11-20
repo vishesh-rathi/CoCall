@@ -1,3 +1,5 @@
+import Link from "next/link";
+
 import type { Meeting } from "@/lib/api";
 
 const PLATFORM_LABELS: Record<Meeting["platform"], string> = {
@@ -30,9 +32,12 @@ export function MeetingList({ meetings }: { meetings: Meeting[] | null }) {
               </time>
             </div>
           </div>
-          <span className={`status status-${meeting.status}`}>
-            {STATUS_LABELS[meeting.status]}
-          </span>
+          <div className="meeting-actions">
+            <span className={`status status-${meeting.status}`}>
+              {STATUS_LABELS[meeting.status]}
+            </span>
+            <Link href={`/meetings/${meeting.id}/settings`}>Settings</Link>
+          </div>
         </li>
       ))}
     </ul>
