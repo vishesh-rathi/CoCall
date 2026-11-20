@@ -86,6 +86,47 @@ async def test_numbers_written_differently_but_equal_still_count_as_unchanged() 
     assert export.turns[0].text == "total 150000 rupees for 2.5 months."
 
 
+@pytest.mark.parametrize(
+    ("spoken", "changed"),
+    [
+        ("Um budget 20 lakh hai.", "budget 20 crore hai."),
+        ("Uh around 5 hazaar log.", "around 5 lakh log."),
+        ("Um growth was 12 percent.", "growth was 12 million."),
+        ("Uh revenue 3 billion.", "revenue 3."),
+    ],
+)
+async def test_a_turn_whose_scale_the_model_changed_keeps_its_words_as_spoken(
+    spoken: str, changed: str
+) -> None:
+    stored = transcript(said(ASHA, 0, spoken))
+
+    export = await clean_export(
+        stored, FakeCleaningModel(lambda _text: changed), include_translation=False
+    )
+
+    assert export.turns[0].text == spoken
+
+
+@pytest.mark.parametrize(
+    ("spoken", "cleaned"),
+    [
+        ("Um 20, 20 lakh ka budget.", "20 lakh ka budget."),
+        ("Uh 18% GST.", "18 percent GST."),
+        ("Um 2 hazaar seats.", "2 hazar seats."),
+    ],
+)
+async def test_a_dropped_false_start_or_respelled_scale_counts_as_unchanged(
+    spoken: str, cleaned: str
+) -> None:
+    stored = transcript(said(ASHA, 0, spoken))
+
+    export = await clean_export(
+        stored, FakeCleaningModel(lambda _text: cleaned), include_translation=False
+    )
+
+    assert export.turns[0].text == cleaned
+
+
 async def test_an_english_translation_follows_each_turn_in_the_original_language() -> None:
     stored = transcript(
         said(ASHA, 0, "Um per seat 1,200 rupees hai."),
