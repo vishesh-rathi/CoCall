@@ -1,0 +1,30 @@
+from functools import lru_cache
+from typing import Literal
+
+from pydantic import SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=(".env", "../.env"), extra="ignore")
+
+    app_env: Literal["development", "test", "production"] = "development"
+    database_url: str = "postgresql+asyncpg://cocall:cocall@localhost:5432/cocall"
+    public_base_url: str = "http://localhost:8000"
+
+    recall_api_key: SecretStr = SecretStr("")
+    recall_region_base_url: str = "https://ap-northeast-1.recall.ai/api/v1"
+
+    sarvam_api_key: SecretStr = SecretStr("")
+    sarvam_max_concurrent_streams: int = 20
+
+    anthropic_api_key: SecretStr = SecretStr("")
+
+    google_oauth_client_id: str = ""
+    google_oauth_client_secret: SecretStr = SecretStr("")
+    session_secret: SecretStr = SecretStr("change-me")
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
