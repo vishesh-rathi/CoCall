@@ -1,0 +1,119 @@
+"""Async client for the Recall.ai REST API, pinned to the configured region."""
+
+from dataclasses import dataclass
+from types import TracebackType
+from typing import Any, Literal, Self
+
+import httpx
+from pydantic import BaseModel
+
+from cocall.config import Settings
+from cocall.recall.errors import RecallApiError
+
+type BotId = str
+type BotPhase = Literal["joining", "in call", "leaving", "done", "unknown"]
+
+AGENT_NAME = "CoCall"
+AUDIO_EVENT = "audio_separate_raw.data"
+
+# Recall may add status codes without notice, so unknown codes map to "unknown" rather than fail.
+_PHASES: dict[str, BotPhase] = {
+    "joining_call": "joining",
+    "in_waiting_room": "joining",
+    "in_call_not_recording": "in call",
+    "recording_permission_allowed": "in call",
+    "recording_permission_denied": "in call",
+    "in_call_recording": "in call",
+    "call_ended": "leaving",
+    "fatal": "done",
+    "done": "done",
+}
+
+
+@dataclass(frozen=True, slots=True)
+class BotStatus:
+    code: str
+    sub_code: str | None
+
+    @property
+    def phase(self) -> BotPhase:
+        return _PHASES.get(self.code, "unknown")
+
+
+_JOINING = BotStatus(code="joining_call", sub_code=None)
+
+
+class _StatusChange(BaseModel):
+    code: str
+    sub_code: str | None
+
+
+class _Bot(BaseModel):
+    id: str
+    status_changes: list[_StatusChange]
+
+
+class RecallClient:
+    def __init__(self, http: httpx.AsyncClient) -> None:
+        self._http = http
+
+    @classmethod
+    def from_settings(cls, settings: Settings) -> Self:
+        http = httpx.AsyncClient(
+            base_url=settings.recall_region_base_url.rstrip("/") + "/",
+            headers={"Authorization": f"Token {settings.recall_api_key.get_secret_value()}"},
+            timeout=30.0,
+        )
+        return cls(http)
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        await self._http.aclose()
+
+    async def create_bot(self, *, meeting_url: str, audio_ingest_url: str) -> BotId:
+        """Send the Agent into a meeting, streaming each participant's audio to the ingest URL."""
+        body: dict[str, Any] = {
+            "meeting_url": meeting_url,
+            "bot_name": AGENT_NAME,
+            "recording_config": {
+                "audio_separate_raw": {},
+                # Zero Data Retention: Recall stores no recording media (issue 01).
+                "retention": None,
+                "realtime_endpoints": [
+                    {"type": "websocket", "url": audio_ingest_url, "events": [AUDIO_EVENT]}
+                ],
+            },
+        }
+        bot = await self._bot_request("POST", "bot/", json=body)
+        return bot.id
+
+    async def bot_status(self, bot_id: BotId) -> BotStatus:
+        bot = await self._bot_request("GET", f"bot/{bot_id}/")
+        if not bot.status_changes:
+            return _JOINING
+        latest = bot.status_changes[-1]
+        return BotStatus(code=latest.code, sub_code=latest.sub_code)
+
+    async def leave(self, bot_id: BotId) -> None:
+        await self._request("POST", f"bot/{bot_id}/leave_call/")
+
+    async def send_chat_message(self, bot_id: BotId, message: str) -> None:
+        body = {"to": "everyone", "message": message}
+        await self._request("POST", f"bot/{bot_id}/send_chat_message/", json=body)
+
+    async def _bot_request(self, method: str, path: str, json: Any = None) -> _Bot:
+        response = await self._request(method, path, json=json)
+        return _Bot.model_validate_json(response.content)
+
+    async def _request(self, method: str, path: str, json: Any = None) -> httpx.Response:
+        response = await self._http.request(method, path, json=json)
+        if response.is_error:
+            raise RecallApiError(response.status_code, response.text)
+        return response
