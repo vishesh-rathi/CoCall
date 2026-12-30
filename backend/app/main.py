@@ -68,6 +68,7 @@ from app.llm import (
     DecisionModel,
     Gateway,
     InjectionScreen,
+    Langfuse,
     LangfuseTracer,
     Model,
     Role,
@@ -86,6 +87,7 @@ from app.meetings import (
     AGENT_POLL_INTERVAL_S,
     EveryContents,
     JoinLimits,
+    MeetingBridge,
     MeetingNotFoundError,
     MeetingRepository,
     Meetings,
@@ -169,14 +171,26 @@ class _Models:
 
 
 @dataclass(frozen=True)
-class _Backend:
-    """What every part of the running app is built on."""
+class _Setup:
+    """What is settled before the app starts, so a wrong setting stops it there."""
 
     settings: Settings
     overrides: Overrides
+    bridge_messages: BridgeMessages
+    langfuse: Langfuse | None
     gateway: Gateway
     models: _Models
+    material_limits: MaterialLimits
+
+
+@dataclass(frozen=True)
+class _Backend:
+    """What every part of the running app is built on, open for as long as it runs."""
+
+    setup: _Setup
     sessions: SessionFactory
+    speaker: Synthesis
+    bridge: MeetingBridge
     http: httpx.AsyncClient
     background: anyio.abc.TaskGroup
     lifetimes: MeetingLifetimes
@@ -207,8 +221,23 @@ class _LivePipeline:
 def create_app(settings: Settings | None = None, overrides: Overrides | None = None) -> FastAPI:
     """The app: one speech pipeline shared by every meeting in the process, the language models
     and every other vendor."""
-    settings = settings or get_settings()
-    overrides = overrides or Overrides()
+    setup = _set_up(settings or get_settings(), overrides or Overrides())
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
+        async with _opened(setup) as backend:
+            services, verifier = _composed(backend)
+            app.state.services = services
+            # Before anything runs that could start new work or speak in a meeting.
+            await services.artifacts.fail_interrupted()
+            await services.meetings.restore_mutes()
+            _start_background(backend, services, verifier)
+            yield
+
+    return _web_app(setup.settings, lifespan, setup.material_limits.max_upload_bytes)
+
+
+def _set_up(settings: Settings, overrides: Overrides) -> _Setup:
     _require_production_settings(settings)
     redact_tokens_in_server_logs()
     bridge_messages = providers.bridge_messages(settings)
@@ -225,130 +254,135 @@ def create_app(settings: Settings | None = None, overrides: Overrides | None = N
         fake_streaming=_given({Role.VOICE: overrides.voice_model}),
         fake_decisions=_fake_decisions(overrides),
     )
-    models = _Models(
-        careful=gateway.model(Role.CAREFUL),
-        fast=gateway.model(Role.FAST),
-        answer_panel=gateway.model(Role.ANSWER_PANEL),
-        answer_meeting=gateway.model(Role.ANSWER_MEETING),
-        voice=gateway.streaming(Role.VOICE),
-        artifact=gateway.model(Role.ARTIFACT),
-    )
-    material_limits = MaterialLimits(
-        max_upload_bytes=settings.material_max_upload_mb * MB,
-        uploads_per_hour=settings.uploads_per_hour,
+    return _Setup(
+        settings=settings,
+        overrides=overrides,
+        bridge_messages=bridge_messages,
+        langfuse=langfuse,
+        gateway=gateway,
+        models=_Models(
+            careful=gateway.model(Role.CAREFUL),
+            fast=gateway.model(Role.FAST),
+            answer_panel=gateway.model(Role.ANSWER_PANEL),
+            answer_meeting=gateway.model(Role.ANSWER_MEETING),
+            voice=gateway.streaming(Role.VOICE),
+            artifact=gateway.model(Role.ARTIFACT),
+        ),
+        material_limits=MaterialLimits(
+            max_upload_bytes=settings.material_max_upload_mb * MB,
+            uploads_per_hour=settings.uploads_per_hour,
+        ),
     )
 
-    @asynccontextmanager
-    async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
-        engine = create_engine(settings.database_url)
-        session_factory = create_session_factory(engine)
-        speaker = overrides.tts or providers.synthesis(settings)
-        try:
-            async with (
-                the_only_backend(engine),
-                providers.meeting_bridge(settings) as bridge,
-                httpx.AsyncClient(limits=_VENDOR_CONNECTIONS) as http,
-                anyio.create_task_group() as background,
-            ):
-                # Built off the event loop, before the first request needs it.
-                background.start_soon(anyio.to_thread.run_sync, privacy.warm_up)
-                backend = _Backend(
-                    settings=settings,
-                    overrides=overrides,
-                    gateway=gateway,
-                    models=models,
-                    sessions=session_factory,
+
+@asynccontextmanager
+async def _opened(setup: _Setup) -> AsyncGenerator[_Backend]:
+    """The database, the vendors' connections and the background tasks. On the way out the tasks
+    stop first, while what they use is still open."""
+    settings = setup.settings
+    engine = create_engine(settings.database_url)
+    sessions = create_session_factory(engine)
+    speaker = setup.overrides.tts or providers.synthesis(settings)
+    try:
+        async with (
+            the_only_backend(engine),
+            providers.meeting_bridge(settings) as bridge,
+            httpx.AsyncClient(limits=_VENDOR_CONNECTIONS) as http,
+            anyio.create_task_group() as background,
+        ):
+            # Built off the event loop, before the first request needs it.
+            background.start_soon(anyio.to_thread.run_sync, privacy.warm_up)
+            try:
+                yield _Backend(
+                    setup=setup,
+                    sessions=sessions,
+                    speaker=speaker,
+                    bridge=bridge,
                     http=http,
                     background=background,
                     lifetimes=MeetingLifetimes(),
                     feed=Live[PanelEvent](),
-                    transcripts=TranscriptRepository(session_factory),
-                    meetings=MeetingRepository(session_factory),
+                    transcripts=TranscriptRepository(sessions),
+                    meetings=MeetingRepository(sessions),
                 )
-                screen = InjectionScreen(gateway.decisions(Role.INJECTION_SCREEN, http))
-                materials = MeetingMaterials(
-                    MaterialRepository(session_factory),
-                    overrides.knowledge_base or providers.knowledge_base(settings),
-                    models.fast,
-                    feed=backend.feed,
-                    limits=material_limits,
-                    screen=screen,
-                )
-                deck_themes = DeckThemes(ThemeRepository(session_factory))
-                artifacts = _artifacts(backend, materials, deck_themes)
-                authenticator = overrides.authenticator or providers.authenticator(http, settings)
-                users = UserRepository(session_factory, still_exists=authenticator.still_exists)
-                users.when_email_changes(backend.meetings.move_delegate)
-                meetings = Meetings(
-                    backend.meetings,
-                    bridge,
-                    ingest_url_for=partial(ingest_url, settings),
-                    voice_page_url_for=partial(voice_page_url, settings),
-                    contents=EveryContents(materials, artifacts),
-                    lifetimes=backend.lifetimes,
-                    feed=backend.feed,
-                    account_of=users.get,
-                    voice_available=not bridge_messages.transcribes,
-                    join_limits=JoinLimits(
-                        per_hour=settings.joins_per_hour,
-                        active=settings.active_meetings_per_owner,
-                    ),
-                )
-                answering = _answering(backend, materials, users, screen)
-                pipeline = _live_pipeline(
-                    backend, answering, materials, meetings, speaker, bridge_messages
-                )
+            finally:
+                background.cancel_scope.cancel()
+    finally:
+        await speaker.aclose()
+        await engine.dispose()
+        if setup.langfuse is not None:
+            # Sends the traces still buffered; blocking network I/O, so off the event loop.
+            await anyio.to_thread.run_sync(setup.langfuse.shutdown)
 
-                meetings.heard_through(pipeline.ingest.hearing)
-                meetings.when_voice_muted(pipeline.voice.mute)
-                materials.when_purged(answering.verifier.forget_material)
-                materials.when_purged(answering.asks.forget_material)
-                # The post-call pass is a use case, not per-meeting state: started in the
-                # background, so a long one never holds up status polling.
-                backend.lifetimes.when_over(
-                    partial(_soon, background, answering.verifier.judge_remaining)
-                )
-                app.state.services = Services(
-                    settings=settings,
-                    users=users,
-                    meetings=meetings,
-                    transcripts=backend.transcripts,
-                    materials=materials,
-                    asks=answering.asks,
-                    feed=backend.feed,
-                    verdicts=answering.verdicts,
-                    ingest=pipeline.ingest,
-                    authenticator=authenticator,
-                    voice=pipeline.voice,
-                    invocations=pipeline.invocations,
-                    exports=Exports(
-                        models.careful, ExportLimits(per_minute=settings.exports_per_minute)
-                    ),
-                    artifacts=artifacts,
-                    deck_themes=deck_themes,
-                )
-                await artifacts.fail_interrupted()
-                await meetings.restore_mutes()
-                _start_background(
-                    backend,
-                    meetings,
-                    materials,
-                    artifacts,
-                    answering.verifier,
-                    pipeline.ingest,
-                )
-                try:
-                    yield
-                finally:
-                    background.cancel_scope.cancel()
-        finally:
-            await speaker.aclose()
-            await engine.dispose()
-            if langfuse is not None:
-                # Sends the traces still buffered; blocking network I/O, so off the event loop.
-                await anyio.to_thread.run_sync(langfuse.shutdown)
 
-    return _web_app(settings, lifespan, material_limits.max_upload_bytes)
+def _composed(backend: _Backend) -> tuple[Services, Verifier]:
+    """Every module, built and told of the others it listens to; nothing runs yet."""
+    settings, overrides = backend.setup.settings, backend.setup.overrides
+    screen = InjectionScreen(backend.setup.gateway.decisions(Role.INJECTION_SCREEN, backend.http))
+    materials = MeetingMaterials(
+        MaterialRepository(backend.sessions),
+        overrides.knowledge_base or providers.knowledge_base(settings),
+        backend.setup.models.fast,
+        feed=backend.feed,
+        limits=backend.setup.material_limits,
+        screen=screen,
+    )
+    deck_themes = DeckThemes(ThemeRepository(backend.sessions))
+    artifacts = _artifacts(backend, materials, deck_themes)
+    authenticator = overrides.authenticator or providers.authenticator(backend.http, settings)
+    users = UserRepository(backend.sessions, still_exists=authenticator.still_exists)
+    meetings = _meetings(backend, EveryContents(materials, artifacts), users)
+    answering = _answering(backend, materials, users, screen)
+    pipeline = _live_pipeline(backend, answering, materials, meetings)
+
+    users.when_email_changes(backend.meetings.move_delegate)
+    meetings.heard_through(pipeline.ingest.hearing)
+    meetings.when_voice_muted(pipeline.voice.mute)
+    materials.when_purged(answering.verifier.forget_material)
+    materials.when_purged(answering.asks.forget_material)
+    # The post-call pass is a use case, not per-meeting state: started in the background, so a
+    # long one never holds up status polling.
+    backend.lifetimes.when_over(
+        partial(_soon, backend.background, answering.verifier.judge_remaining)
+    )
+    services = Services(
+        settings=settings,
+        users=users,
+        meetings=meetings,
+        transcripts=backend.transcripts,
+        materials=materials,
+        asks=answering.asks,
+        feed=backend.feed,
+        verdicts=answering.verdicts,
+        ingest=pipeline.ingest,
+        authenticator=authenticator,
+        voice=pipeline.voice,
+        invocations=pipeline.invocations,
+        exports=Exports(
+            backend.setup.models.careful, ExportLimits(per_minute=settings.exports_per_minute)
+        ),
+        artifacts=artifacts,
+        deck_themes=deck_themes,
+    )
+    return services, answering.verifier
+
+
+def _meetings(backend: _Backend, contents: EveryContents, users: UserRepository) -> Meetings:
+    settings = backend.setup.settings
+    return Meetings(
+        backend.meetings,
+        backend.bridge,
+        ingest_url_for=partial(ingest_url, settings),
+        voice_page_url_for=partial(voice_page_url, settings),
+        contents=contents,
+        lifetimes=backend.lifetimes,
+        feed=backend.feed,
+        account_of=users.get,
+        voice_available=not backend.setup.bridge_messages.transcribes,
+        join_limits=JoinLimits(
+            per_hour=settings.joins_per_hour, active=settings.active_meetings_per_owner
+        ),
+    )
 
 
 def _fake_models(overrides: Overrides) -> dict[Role, Model]:
@@ -382,10 +416,10 @@ def _artifacts(
     materials: MeetingMaterials,
     deck_themes: DeckThemes,
 ) -> Artifacts:
-    settings, overrides = backend.settings, backend.overrides
+    settings, overrides = backend.setup.settings, backend.setup.overrides
     writer = overrides.artifact_writer or _artifact_writer(
         SourceGatherer(backend.transcripts, materials),
-        backend.models.artifact,
+        backend.setup.models.artifact,
         backend.meetings.name_of,
         deck_themes.template,
     )
@@ -407,9 +441,9 @@ def _answering(
     users: UserRepository,
     screen: InjectionScreen,
 ) -> _Answering:
-    settings, gateway, http = backend.settings, backend.gateway, backend.http
-    repository, models = backend.meetings, backend.models
-    web_search = backend.overrides.web or providers.web_search(http, settings)
+    settings, gateway, http = backend.setup.settings, backend.setup.gateway, backend.http
+    repository, models = backend.meetings, backend.setup.models
+    web_search = backend.setup.overrides.web or providers.web_search(http, settings)
     # Answers and the Verifier draw on one share per meeting.
     web_shares = RateLimiter(settings.web_lookups_per_meeting_per_day, _DAY_S)
     verdicts = VerdictRepository(backend.sessions)
@@ -466,10 +500,8 @@ def _live_pipeline(
     answering: _Answering,
     materials: MeetingMaterials,
     meetings: Meetings,
-    speaker: Synthesis,
-    bridge_messages: BridgeMessages,
 ) -> _LivePipeline:
-    settings, overrides = backend.settings, backend.overrides
+    settings, overrides = backend.setup.settings, backend.setup.overrides
     http, background, lifetimes = backend.http, backend.background, backend.lifetimes
     recorder = Recorder(
         overrides.transliterator or providers.transliterator(http, settings),
@@ -486,7 +518,7 @@ def _live_pipeline(
     invocations = ChatInvocations(answering.answers, meetings, limits, rates, lifetimes=lifetimes)
     voice = Voice(
         answers=answering.answers,
-        tts=speaker,
+        tts=backend.speaker,
         chat=meetings,
         record=recorder.accept,
         voice_on=backend.meetings.voice_on,
@@ -495,14 +527,14 @@ def _live_pipeline(
         notices=rates.notices,
         feed=backend.feed,
         speaks_to_agent=AddressJudge(
-            backend.gateway.decisions(Role.ADDRESS_GATE, http)
+            backend.setup.gateway.decisions(Role.ADDRESS_GATE, http)
         ).speaks_to_agent,
         background=background,
         lifetimes=lifetimes,
         answer_timing=overrides.answer_timing,
     )
     ingest = MeetingIngest(
-        messages=bridge_messages,
+        messages=backend.setup.bridge_messages,
         speech=overrides.speech
         or SpeechPipeline(
             overrides.recognition or providers.recognition(settings),
@@ -518,16 +550,10 @@ def _live_pipeline(
     return _LivePipeline(ingest, voice, invocations)
 
 
-def _start_background(
-    backend: _Backend,
-    meetings: Meetings,
-    materials: MeetingMaterials,
-    artifacts: Artifacts,
-    verifier: Verifier,
-    ingest: MeetingIngest,
-) -> None:
+def _start_background(backend: _Backend, services: Services, verifier: Verifier) -> None:
     """What runs for as long as the app does."""
-    background, overrides = backend.background, backend.overrides
+    background, overrides = backend.background, backend.setup.overrides
+    meetings, materials = services.meetings, services.materials
     background.start_soon(meetings.follow_agents, overrides.agent_poll_interval_s)
     background.start_soon(
         materials.follow_indexing,
@@ -536,8 +562,8 @@ def _start_background(
     )
     background.start_soon(materials.follow_screening, overrides.indexing_poll_interval_s)
     background.start_soon(verifier.sweep)
-    background.start_soon(_purge_trash, meetings, materials, artifacts)
-    background.start_soon(sample_loop_lag, ingest.live)
+    background.start_soon(_purge_trash, meetings, materials, services.artifacts)
+    background.start_soon(sample_loop_lag, services.ingest.live)
 
 
 def _web_app(
