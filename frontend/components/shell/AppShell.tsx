@@ -87,9 +87,9 @@ const THEMES = [
 function AccountMenu() {
   const { user } = useUser();
   const { signOut } = useClerk();
-  const { theme, setTheme } = useTheme();
   const name = user?.fullName || user?.primaryEmailAddress?.emailAddress || "Your account";
   const email = user?.primaryEmailAddress?.emailAddress;
+  const imageUrl = user?.hasImage ? user.imageUrl : undefined;
 
   return (
     <DropdownMenu>
@@ -99,7 +99,7 @@ function AccountMenu() {
           className="group/account h-10 gap-2.5 rounded-full pr-2.5 pl-1 data-[state=open]:bg-muted"
           aria-label="Account"
         >
-          <AccountAvatar name={name} imageUrl={user?.hasImage ? user.imageUrl : undefined} />
+          <AccountAvatar name={name} imageUrl={imageUrl} />
           <span className="hidden max-w-40 truncate text-sm font-semibold sm:inline">{name}</span>
           <ChevronDownIcon
             className="size-3.5 text-muted-foreground transition-transform duration-200 group-data-[state=open]/account:rotate-180"
@@ -108,19 +108,7 @@ function AccountMenu() {
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" sideOffset={8} className="w-72 p-1.5">
-        <DropdownMenuLabel className="flex items-center gap-3 px-2 py-2">
-          <AccountAvatar
-            name={name}
-            imageUrl={user?.hasImage ? user.imageUrl : undefined}
-            className="size-9"
-          />
-          <span className="flex min-w-0 flex-col">
-            <span className="truncate text-sm font-medium text-foreground">{name}</span>
-            {email && (
-              <span className="truncate text-xs font-normal text-muted-foreground">{email}</span>
-            )}
-          </span>
-        </DropdownMenuLabel>
+        <AccountLabel name={name} email={email} imageUrl={imageUrl} />
         <DropdownMenuSeparator />
         <DropdownMenuItem asChild className="py-2 text-sm">
           <Link href="/account">
@@ -129,29 +117,7 @@ function AccountMenu() {
           </Link>
         </DropdownMenuItem>
         <DropdownMenuSeparator />
-        <div className="px-2 pt-1.5 pb-1 text-xs font-medium text-muted-foreground">Appearance</div>
-        <DropdownMenuRadioGroup
-          value={theme}
-          onValueChange={setTheme}
-          aria-label="Theme"
-          className="mx-1 mb-1.5 grid grid-cols-3 gap-1 rounded-lg bg-muted p-1"
-        >
-          {THEMES.map(({ value, label, icon: Icon }) => (
-            <DropdownMenuRadioItem
-              key={value}
-              value={value}
-              // The menu stays open, so the look can be compared.
-              onSelect={(event) => event.preventDefault()}
-              className={cn(
-                "flex cursor-pointer flex-col items-center gap-1 rounded-md py-1.5 text-xs font-medium text-muted-foreground transition-all duration-200 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 active:scale-95",
-                theme === value && "bg-card text-brand-ink shadow-sm dark:bg-secondary",
-              )}
-            >
-              <Icon className="size-3.5" />
-              {label}
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
+        <AppearanceChoice />
         <DropdownMenuSeparator />
         <DropdownMenuItem
           variant="destructive"
@@ -163,6 +129,54 @@ function AccountMenu() {
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+type Account = { name: string; email?: string; imageUrl?: string };
+
+/** Who is signed in, atop the account menu. */
+function AccountLabel({ name, email, imageUrl }: Account) {
+  return (
+    <DropdownMenuLabel className="flex items-center gap-3 px-2 py-2">
+      <AccountAvatar name={name} imageUrl={imageUrl} className="size-9" />
+      <span className="flex min-w-0 flex-col">
+        <span className="truncate text-sm font-medium text-foreground">{name}</span>
+        {email && (
+          <span className="truncate text-xs font-normal text-muted-foreground">{email}</span>
+        )}
+      </span>
+    </DropdownMenuLabel>
+  );
+}
+
+function AppearanceChoice() {
+  const { theme, setTheme } = useTheme();
+  return (
+    <>
+      <div className="px-2 pt-1.5 pb-1 text-xs font-medium text-muted-foreground">Appearance</div>
+      <DropdownMenuRadioGroup
+        value={theme}
+        onValueChange={setTheme}
+        aria-label="Theme"
+        className="mx-1 mb-1.5 grid grid-cols-3 gap-1 rounded-lg bg-muted p-1"
+      >
+        {THEMES.map(({ value, label, icon: Icon }) => (
+          <DropdownMenuRadioItem
+            key={value}
+            value={value}
+            // The menu stays open, so the look can be compared.
+            onSelect={(event) => event.preventDefault()}
+            className={cn(
+              "flex cursor-pointer flex-col items-center gap-1 rounded-md py-1.5 text-xs font-medium text-muted-foreground transition-all duration-200 outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 active:scale-95",
+              theme === value && "bg-card text-brand-ink shadow-sm dark:bg-secondary",
+            )}
+          >
+            <Icon className="size-3.5" />
+            {label}
+          </DropdownMenuRadioItem>
+        ))}
+      </DropdownMenuRadioGroup>
+    </>
   );
 }
 

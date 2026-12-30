@@ -65,6 +65,11 @@ export function draftProblem({ kind, request, sources, columns }: ArtifactDraft)
   return null;
 }
 
+/** Whether enough has been entered for what's missing to be worth saying. */
+export function draftStarted({ kind, request, columns }: ArtifactDraft): boolean {
+  return request.length > 0 || (kind === "spreadsheet" && columns.length > 0);
+}
+
 export function artifactRequest(draft: ArtifactDraft): ArtifactRequest {
   const { kind, columns, outline, theme, length } = draft;
   const shared = {

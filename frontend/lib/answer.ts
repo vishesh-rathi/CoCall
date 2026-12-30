@@ -21,21 +21,13 @@ export function answerBlocks(answer: string): Block[] {
       open = undefined;
       continue;
     }
-    const bullet = BULLET.exec(line);
-    const numbered = bullet ? null : NUMBERED.exec(line);
-    const item = bullet?.[1] ?? numbered?.[2];
-    if (item !== undefined) {
-      const ordered = numbered !== null;
-      if (open?.kind === "list" && open.ordered === ordered) {
-        open.items.push(spans(item));
+    const item = listItem(line);
+    if (item) {
+      if (open?.kind === "list" && open.ordered === item.ordered) {
+        open.items.push(spans(item.text));
         continue;
       }
-      open = {
-        kind: "list",
-        ordered,
-        start: numbered ? Number(numbered[1]) : 1,
-        items: [spans(item)],
-      };
+      open = { kind: "list", ordered: item.ordered, start: item.start, items: [spans(item.text)] };
     } else if (open?.kind === "paragraph") {
       open.lines.push(spans(line));
       continue;
@@ -45,6 +37,14 @@ export function answerBlocks(answer: string): Block[] {
     blocks.push(open);
   }
   return blocks;
+}
+
+/** The line as a list item, or null when it isn't one. */
+function listItem(line: string): { ordered: boolean; start: number; text: string } | null {
+  const bullet = BULLET.exec(line);
+  if (bullet) return { ordered: false, start: 1, text: bullet[1]! };
+  const numbered = NUMBERED.exec(line);
+  return numbered && { ordered: true, start: Number(numbered[1]), text: numbered[2]! };
 }
 
 /** `**bold**` (or `__bold__`) runs; any other Markdown is left as typed. */
@@ -90,17 +90,22 @@ export function sourcesOf(turn: AskTurn): Source[] {
   ) {
     return [{ kind: "note", key: "found", label: "From the call or Materials" }];
   }
-  const filenames = [...new Set([...(turn.materials ?? []), ...citations.map((c) => c.filename)])];
-  const sources: Source[] = filenames.map((filename) => ({
-    kind: "material",
-    key: `material:${filename}`,
-    filename,
-    citations: citations.filter((c) => c.filename === filename),
-  }));
+  const sources: Source[] = materialSources(turn.materials, citations);
   sources.push(...web);
   if (turn.from_transcript) sources.unshift({ kind: "note", key: "call", label: "In the call" });
   if (sources.length === 0) {
     return [{ kind: "note", key: "chat", label: "General reply", quiet: true }];
   }
   return sources;
+}
+
+/** Each Material named or cited, with what's cited from it. */
+function materialSources(named: AskTurn["materials"], citations: AskCitation[]): Source[] {
+  const filenames = [...new Set([...(named ?? []), ...citations.map((c) => c.filename)])];
+  return filenames.map((filename) => ({
+    kind: "material",
+    key: `material:${filename}`,
+    filename,
+    citations: citations.filter((c) => c.filename === filename),
+  }));
 }

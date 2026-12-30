@@ -101,52 +101,21 @@ export function SignInForm() {
   }, [resuming]);
 
   if (step !== "credentials") {
-    const authenticator = step === "authenticator";
     return (
-      <div className="space-y-8">
-        <StepIcon>{authenticator ? <ShieldCheckIcon /> : <MailIcon />}</StepIcon>
-        <AuthHeading title={authenticator ? "Two-step verification" : "Check your email"}>
-          {authenticator ? (
-            "Enter the 6-digit code from your authenticator app."
-          ) : (
-            <>
-              We sent a 6-digit code to{" "}
-              <span className="font-medium text-foreground">
-                {signIn.identifier ?? (email || "your email")}
-              </span>{" "}
-              to confirm it&apos;s you on this device.
-            </>
-          )}
-        </AuthHeading>
-        <CodeForm
-          code={code}
-          onChange={setCode}
-          onSubmit={handleCode}
-          error={failure}
-          invalid={Boolean(failure)}
-          busy={busy}
-          busyLabel="Verifying…"
-        >
-          Verify and sign in
-        </CodeForm>
-        <div className="flex items-center justify-between text-sm text-muted-foreground">
-          <button
-            type="button"
-            onClick={startOver}
-            className="inline-flex items-center gap-1.5 hover:text-foreground"
-          >
-            <ArrowLeftIcon className="size-3.5" /> Use a different account
-          </button>
-          {!authenticator && (
-            <ResendButton
-              onResend={async () => {
-                const { error } = await signIn.mfa.sendEmailCode();
-                setFailure(authErrorMessage(error));
-              }}
-            />
-          )}
-        </div>
-      </div>
+      <SecondCheck
+        authenticator={step === "authenticator"}
+        sentTo={signIn.identifier ?? (email || "your email")}
+        code={code}
+        onCodeChange={setCode}
+        onSubmit={handleCode}
+        failure={failure}
+        busy={busy}
+        onStartOver={startOver}
+        onResend={async () => {
+          const { error } = await signIn.mfa.sendEmailCode();
+          setFailure(authErrorMessage(error));
+        }}
+      />
     );
   }
 
@@ -200,6 +169,69 @@ export function SignInForm() {
             Sign in
           </SubmitButton>
         </form>
+      </div>
+    </div>
+  );
+}
+
+type SecondCheckProps = {
+  /** The code comes from an authenticator app; otherwise it was emailed. */
+  authenticator: boolean;
+  sentTo: string;
+  code: string;
+  onCodeChange: (code: string) => void;
+  onSubmit: (code: string) => Promise<void>;
+  failure: string | null;
+  busy: boolean;
+  onStartOver: () => void;
+  onResend: () => Promise<void>;
+};
+
+/** The extra check on a new device, or for an account with two-step verification. */
+function SecondCheck({
+  authenticator,
+  sentTo,
+  code,
+  onCodeChange,
+  onSubmit,
+  failure,
+  busy,
+  onStartOver,
+  onResend,
+}: SecondCheckProps) {
+  return (
+    <div className="space-y-8">
+      <StepIcon>{authenticator ? <ShieldCheckIcon /> : <MailIcon />}</StepIcon>
+      <AuthHeading title={authenticator ? "Two-step verification" : "Check your email"}>
+        {authenticator ? (
+          "Enter the 6-digit code from your authenticator app."
+        ) : (
+          <>
+            We sent a 6-digit code to <span className="font-medium text-foreground">{sentTo}</span>{" "}
+            to confirm it&apos;s you on this device.
+          </>
+        )}
+      </AuthHeading>
+      <CodeForm
+        code={code}
+        onChange={onCodeChange}
+        onSubmit={onSubmit}
+        error={failure}
+        invalid={Boolean(failure)}
+        busy={busy}
+        busyLabel="Verifying…"
+      >
+        Verify and sign in
+      </CodeForm>
+      <div className="flex items-center justify-between text-sm text-muted-foreground">
+        <button
+          type="button"
+          onClick={onStartOver}
+          className="inline-flex items-center gap-1.5 hover:text-foreground"
+        >
+          <ArrowLeftIcon className="size-3.5" /> Use a different account
+        </button>
+        {!authenticator && <ResendButton onResend={onResend} />}
       </div>
     </div>
   );

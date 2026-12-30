@@ -25,6 +25,7 @@ import type {
 import {
   artifactRequest,
   draftProblem,
+  draftStarted,
   lengthsFor,
   MAX_OUTLINE_SLIDES,
   MAX_REQUEST_CHARS,
@@ -79,42 +80,19 @@ export function CreateArtifactForm({
   const [kind, setKind] = useState<ArtifactKind>("document");
   const [columns, setColumns] = useState<ArtifactColumn[]>([]);
   const [outline, setOutline] = useState<DeckOutline | null>(null);
-  // The Theme last chosen in this browser starts the next Deck, while it's still on offer.
-  const [remembered, remember] = useStored(THEME_STORAGE_KEY);
-  const [picked, setPicked] = useState<string | null>(null);
-  const theme = picked ?? (themes ? startingTheme(themes, remembered) : DEFAULT_THEME);
+  const [theme, chooseTheme] = useThemeChoice(themes);
   const sheet = kind === "spreadsheet";
   const deck = kind === "deck";
-  const lengths = lengthsFor(kind);
   const [request, setRequest] = useState("");
   const [length, setLength] = useState<ArtifactLength>("standard");
   const [sources, setSources] = useState<ReadonlySet<ArtifactSource>>(
     new Set(["transcript", "shareable"]),
   );
-  // Files being read: an Outline or Theme picked just now must not be left out of the request.
-  const [reading, setReading] = useState(0);
+  const { reading, whileReading } = useReading();
   const [sending, setSending] = useState(false);
   const draft = { kind, request, sources, columns, outline, theme, length };
   const problem = draftProblem(draft);
-  const canCreate = problem === null && !sending && !writing && !(deck && reading > 0);
-  function toggle(source: ArtifactSource, on: boolean) {
-    setSources((current) => {
-      const next = new Set(current);
-      if (on) next.add(source);
-      else next.delete(source);
-      return next;
-    });
-  }
-
-  async function whileReading<T>(read: Promise<T>): Promise<T> {
-    setReading((count) => count + 1);
-    try {
-      return await read;
-    } finally {
-      setReading((count) => count - 1);
-    }
-  }
-
+  const canCreate = problem === null && !sending && !writing && !(deck && reading);
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
     if (!canCreate) return;
@@ -162,10 +140,7 @@ export function CreateArtifactForm({
           themes={themes}
           onRetry={onRetryThemes}
           value={theme}
-          onChange={(key) => {
-            setPicked(key);
-            remember(key);
-          }}
+          onChange={chooseTheme}
           onUpload={(file) => whileReading(onUploadTheme(file))}
           onRemove={onRemoveTheme}
         />
@@ -182,42 +157,10 @@ export function CreateArtifactForm({
         <ColumnsEditor columns={columns} onChange={setColumns} />
       ) : (
         !(deck && outline) && (
-          <Field label="Length" id={`${id}-length`}>
-            <SegmentedControl
-              options={lengths}
-              value={length}
-              onChange={setLength}
-              aria-labelledby={`${id}-length`}
-              size="sm"
-              className="w-full"
-            />
-            <p className="mt-1.5 text-xs text-muted-foreground">
-              {lengths.find((l) => l.value === length)?.ceiling}
-            </p>
-          </Field>
+          <LengthField id={`${id}-length`} kind={kind} value={length} onChange={setLength} />
         )
       )}
-      <fieldset className="space-y-2">
-        <legend className="mb-2 text-xs font-medium text-muted-foreground">Use</legend>
-        {SOURCES.map((source) => (
-          <div key={source.value} className="flex items-center gap-2.5">
-            <Checkbox
-              id={`${id}-${source.value}`}
-              checked={sources.has(source.value)}
-              onCheckedChange={(checked) => toggle(source.value, checked === true)}
-            />
-            <Label htmlFor={`${id}-${source.value}`} className="font-normal">
-              {source.label}
-            </Label>
-          </div>
-        ))}
-        {sources.has("internal") && (
-          <p className={cn("flex items-start gap-1.5 text-xs", REVIEW_INK)}>
-            <ShieldAlertIcon className="mt-px size-3.5 shrink-0" aria-hidden="true" />
-            Internal Materials may end up in the {kind}. Review it before you send it to anyone.
-          </p>
-        )}
-      </fieldset>
+      <SourcesFieldset id={id} kind={kind} sources={sources} onChange={setSources} />
       <div className="space-y-2">
         <BusyButton
           type="submit"
@@ -229,19 +172,118 @@ export function CreateArtifactForm({
         >
           Create
         </BusyButton>
-        {writing ? (
-          <p className="text-center text-xs text-muted-foreground">
-            CoCall is writing one for this meeting. Create opens again once it&apos;s done.
-          </p>
-        ) : (
-          problem &&
-          (request.length > 0 || (sheet && columns.length > 0)) && (
-            <p className="text-center text-xs text-muted-foreground">{problem}</p>
-          )
-        )}
+        <CreateHint writing={writing} problem={problem} started={draftStarted(draft)} />
       </div>
     </form>
   );
+}
+
+/** The Theme of the next Deck, and choosing another. */
+function useThemeChoice(themes: DeckThemes | null) {
+  // The Theme last chosen in this browser starts the next Deck, while it's still on offer.
+  const [remembered, remember] = useStored(THEME_STORAGE_KEY);
+  const [picked, setPicked] = useState<string | null>(null);
+  const theme = picked ?? (themes ? startingTheme(themes, remembered) : DEFAULT_THEME);
+  function choose(key: string) {
+    setPicked(key);
+    remember(key);
+  }
+  return [theme, choose] as const;
+}
+
+/** Whether any file is still being read, among the reads passed to `whileReading`. */
+function useReading() {
+  const [count, setCount] = useState(0);
+  async function whileReading<T>(read: Promise<T>): Promise<T> {
+    setCount((reads) => reads + 1);
+    try {
+      return await read;
+    } finally {
+      setCount((reads) => reads - 1);
+    }
+  }
+  return { reading: count > 0, whileReading };
+}
+
+type LengthProps = {
+  id: string;
+  kind: ArtifactKind;
+  value: ArtifactLength;
+  onChange: (length: ArtifactLength) => void;
+};
+
+function LengthField({ id, kind, value, onChange }: LengthProps) {
+  const lengths = lengthsFor(kind);
+  return (
+    <Field label="Length" id={id}>
+      <SegmentedControl
+        options={lengths}
+        value={value}
+        onChange={onChange}
+        aria-labelledby={id}
+        size="sm"
+        className="w-full"
+      />
+      <p className="mt-1.5 text-xs text-muted-foreground">
+        {lengths.find((l) => l.value === value)?.ceiling}
+      </p>
+    </Field>
+  );
+}
+
+type SourcesProps = {
+  id: string;
+  kind: ArtifactKind;
+  sources: ReadonlySet<ArtifactSource>;
+  onChange: (sources: ReadonlySet<ArtifactSource>) => void;
+};
+
+/** What it's written from, with a warning once that takes in Internal Materials. */
+function SourcesFieldset({ id, kind, sources, onChange }: SourcesProps) {
+  function toggle(source: ArtifactSource, on: boolean) {
+    const next = new Set(sources);
+    if (on) next.add(source);
+    else next.delete(source);
+    onChange(next);
+  }
+
+  return (
+    <fieldset className="space-y-2">
+      <legend className="mb-2 text-xs font-medium text-muted-foreground">Use</legend>
+      {SOURCES.map((source) => (
+        <div key={source.value} className="flex items-center gap-2.5">
+          <Checkbox
+            id={`${id}-${source.value}`}
+            checked={sources.has(source.value)}
+            onCheckedChange={(checked) => toggle(source.value, checked === true)}
+          />
+          <Label htmlFor={`${id}-${source.value}`} className="font-normal">
+            {source.label}
+          </Label>
+        </div>
+      ))}
+      {sources.has("internal") && (
+        <p className={cn("flex items-start gap-1.5 text-xs", REVIEW_INK)}>
+          <ShieldAlertIcon className="mt-px size-3.5 shrink-0" aria-hidden="true" />
+          Internal Materials may end up in the {kind}. Review it before you send it to anyone.
+        </p>
+      )}
+    </fieldset>
+  );
+}
+
+type HintProps = {
+  writing: boolean;
+  problem: string | null;
+  started: boolean;
+};
+
+/** Why Create isn't open. */
+function CreateHint({ writing, problem, started }: HintProps) {
+  const why = writing
+    ? "CoCall is writing one for this meeting. Create opens again once it's done."
+    : started && problem;
+  return why ? <p className="text-center text-xs text-muted-foreground">{why}</p> : null;
 }
 
 type OutlineProps = {

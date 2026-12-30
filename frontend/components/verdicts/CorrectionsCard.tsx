@@ -121,6 +121,8 @@ export function CorrectionsCard({
   );
 }
 
+type Cited = { source: string; citation: NonNullable<Verdict["findings"][number]["citation"]> };
+
 /**
  * One Correction: who said it and when, the Claim as said, then what the Sources say instead and
  * which Sources say so. An unread one carries an amber edge.
@@ -189,41 +191,7 @@ function CorrectionItem({
       <span className="mt-3 block border-l-2 border-border pl-3 text-[0.8125rem] leading-relaxed text-muted-foreground">
         <span className="line-clamp-2">“{correction.claim}”</span>
       </span>
-      <span className="mt-2.5 block rounded-lg bg-warning/[0.09] p-3 ring-1 ring-warning/25 ring-inset dark:bg-warning/[0.07] dark:ring-warning/20">
-        <span className="flex items-center gap-1.5 text-[0.6875rem] font-semibold tracking-wide text-[oklch(0.5_0.13_60)] uppercase dark:text-warning">
-          <CircleAlertIcon className="size-3.5" aria-hidden="true" />
-          {cited.length > 0 && cited.every(({ source }) => source === "web")
-            ? "Trusted Sources say"
-            : "Your Materials say"}
-        </span>
-        <span className="mt-1.5 block text-sm leading-snug font-medium text-foreground">
-          {correction.correction}
-        </span>
-        {cited.length > 0 && (
-          <span className="mt-2.5 block space-y-2.5">
-            {/* Each Citation: the words it quotes, then the Material or site they're from. */}
-            {cited.map(({ source, citation }) => {
-              const Icon = citation.kind === "web" ? GlobeIcon : FileTextIcon;
-              return (
-                <span key={source} className="block space-y-1.5">
-                  {citation.quote && (
-                    <span
-                      data-testid="citation-quote"
-                      className="block border-l-2 border-warning/40 pl-2 text-xs leading-relaxed text-foreground/80"
-                    >
-                      <span className="line-clamp-2">“{citation.quote}”</span>
-                    </span>
-                  )}
-                  <span className="inline-flex h-6 max-w-full items-center gap-1.5 rounded-md border border-border/80 bg-card/80 px-2 text-xs font-medium text-foreground/75 dark:bg-white/[0.04]">
-                    <Icon className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
-                    <span className="truncate">{citationLabel(citation)}</span>
-                  </span>
-                </span>
-              );
-            })}
-          </span>
-        )}
-      </span>
+      <SourcesSay correction={correction.correction} cited={cited} />
     </button>
   );
 }
@@ -258,5 +226,46 @@ function DesktopAlertsToggle({ state, onToggle }: { state: DesktopAlerts; onTogg
       </TooltipTrigger>
       <TooltipContent className="max-w-64">{DESKTOP_ALERTS_TIP[state]}</TooltipContent>
     </Tooltip>
+  );
+}
+
+/** What the Sources say instead of the Claim, and which of them say so. */
+function SourcesSay({ correction, cited }: { correction: Verdict["correction"]; cited: Cited[] }) {
+  return (
+    <span className="mt-2.5 block rounded-lg bg-warning/[0.09] p-3 ring-1 ring-warning/25 ring-inset dark:bg-warning/[0.07] dark:ring-warning/20">
+      <span className="flex items-center gap-1.5 text-[0.6875rem] font-semibold tracking-wide text-[oklch(0.5_0.13_60)] uppercase dark:text-warning">
+        <CircleAlertIcon className="size-3.5" aria-hidden="true" />
+        {cited.length > 0 && cited.every(({ source }) => source === "web")
+          ? "Trusted Sources say"
+          : "Your Materials say"}
+      </span>
+      <span className="mt-1.5 block text-sm leading-snug font-medium text-foreground">
+        {correction}
+      </span>
+      {cited.length > 0 && (
+        <span className="mt-2.5 block space-y-2.5">
+          {/* Each Citation: the words it quotes, then the Material or site they're from. */}
+          {cited.map(({ source, citation }) => {
+            const Icon = citation.kind === "web" ? GlobeIcon : FileTextIcon;
+            return (
+              <span key={source} className="block space-y-1.5">
+                {citation.quote && (
+                  <span
+                    data-testid="citation-quote"
+                    className="block border-l-2 border-warning/40 pl-2 text-xs leading-relaxed text-foreground/80"
+                  >
+                    <span className="line-clamp-2">“{citation.quote}”</span>
+                  </span>
+                )}
+                <span className="inline-flex h-6 max-w-full items-center gap-1.5 rounded-md border border-border/80 bg-card/80 px-2 text-xs font-medium text-foreground/75 dark:bg-white/[0.04]">
+                  <Icon className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  <span className="truncate">{citationLabel(citation)}</span>
+                </span>
+              </span>
+            );
+          })}
+        </span>
+      )}
+    </span>
   );
 }

@@ -80,11 +80,6 @@ export function ArtifactItem({
   const latest = artifact.versions[0]!;
   const ready = artifact.versions.find((version) => version.status === "ready");
   const figures = latest.status === "ready" ? latest.unsupported_figures : 0;
-  const specifics = [
-    ["Columns", artifact.columns.map((column) => column.name).join(" · ")],
-    ["Outline", artifact.outline],
-    ["Theme", artifact.theme?.name],
-  ];
   return (
     <li className={cn("rounded-lg transition-colors", open && "bg-muted/45")}>
       <div className="group flex items-center gap-1 rounded-lg pr-1 transition-colors hover:bg-muted/60">
@@ -170,36 +165,7 @@ export function ArtifactItem({
       <div id={`${id}-details`} hidden={!open} className="space-y-3 px-2 pt-1 pb-3">
         {open && (
           <>
-            <p className="text-xs leading-relaxed text-muted-foreground">
-              <span className="text-foreground/80">{artifact.requested_by}</span> asked at{" "}
-              <span className="tabular">{formatIstTime(artifact.created_at)}</span> for “
-              {artifact.request}”
-            </p>
-            {specifics.map(
-              ([label, value]) =>
-                value && (
-                  <p key={label} className="text-xs leading-relaxed text-muted-foreground">
-                    <span className="text-foreground/80">{label}:</span> {value}
-                  </p>
-                ),
-            )}
-            {artifact.sources.includes("internal") && (
-              <p className={cn("flex items-center gap-1.5 text-xs font-medium", REVIEW_INK)}>
-                <ShieldAlertIcon className="size-3.5 shrink-0" aria-hidden="true" />
-                {INTERNAL_WARNING}
-              </p>
-            )}
-            <ol aria-label={`Versions of ${name}`} className="space-y-1.5">
-              {artifact.versions.map((version) => (
-                <VersionRow
-                  key={version.number}
-                  meetingId={meetingId}
-                  artifactId={artifact.id}
-                  version={version}
-                  name={name}
-                />
-              ))}
-            </ol>
+            <ArtifactDetails meetingId={meetingId} artifact={artifact} name={name} />
             {revising ? (
               <ReviseBox
                 inputId={`${id}-change`}
@@ -231,6 +197,51 @@ export function ArtifactItem({
         )}
       </div>
     </li>
+  );
+}
+
+type DetailsProps = { meetingId: string; artifact: Artifact; name: string };
+
+/** What was asked for, and every Version made of it. */
+function ArtifactDetails({ meetingId, artifact, name }: DetailsProps) {
+  const specifics = [
+    ["Columns", artifact.columns.map((column) => column.name).join(" · ")],
+    ["Outline", artifact.outline],
+    ["Theme", artifact.theme?.name],
+  ];
+  return (
+    <>
+      <p className="text-xs leading-relaxed text-muted-foreground">
+        <span className="text-foreground/80">{artifact.requested_by}</span> asked at{" "}
+        <span className="tabular">{formatIstTime(artifact.created_at)}</span> for “
+        {artifact.request}”
+      </p>
+      {specifics.map(
+        ([label, value]) =>
+          value && (
+            <p key={label} className="text-xs leading-relaxed text-muted-foreground">
+              <span className="text-foreground/80">{label}:</span> {value}
+            </p>
+          ),
+      )}
+      {artifact.sources.includes("internal") && (
+        <p className={cn("flex items-center gap-1.5 text-xs font-medium", REVIEW_INK)}>
+          <ShieldAlertIcon className="size-3.5 shrink-0" aria-hidden="true" />
+          {INTERNAL_WARNING}
+        </p>
+      )}
+      <ol aria-label={`Versions of ${name}`} className="space-y-1.5">
+        {artifact.versions.map((version) => (
+          <VersionRow
+            key={version.number}
+            meetingId={meetingId}
+            artifactId={artifact.id}
+            version={version}
+            name={name}
+          />
+        ))}
+      </ol>
+    </>
   );
 }
 

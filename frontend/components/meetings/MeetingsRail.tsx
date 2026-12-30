@@ -83,9 +83,7 @@ export function MeetingsRail({ currentId, className }: { currentId: string; clas
 }
 
 function RailItem({ meeting, current }: { meeting: Meeting; current: boolean }) {
-  const { started_at: started, ended_at: ended } = meeting;
   const live = meeting.status === "in_call";
-  const failed = meeting.status === "failed";
   return (
     <Link
       href={`/meetings/${meeting.id}`}
@@ -115,14 +113,7 @@ function RailItem({ meeting, current }: { meeting: Meeting; current: boolean }) 
         >
           {PLATFORM_LABELS[meeting.platform]}
         </span>
-        <span
-          className="tabular block truncate text-xs text-muted-foreground"
-          title={(failed && meeting.failure_reason) || undefined}
-        >
-          {formatIstMinute(meeting.created_at)}
-          {started && ended && ` · ${formatDuration(started, ended)}`}
-          {failed && " · Couldn't join"}
-        </span>
+        <RailWhen meeting={meeting} />
       </span>
       {live && (
         <span className="flex shrink-0 items-center gap-1 text-[0.6875rem] font-semibold tracking-wide text-[oklch(0.5_0.13_150)] uppercase dark:text-live">
@@ -131,6 +122,22 @@ function RailItem({ meeting, current }: { meeting: Meeting; current: boolean }) 
         </span>
       )}
     </Link>
+  );
+}
+
+/** When it was, how long it ran, and why there's nothing if CoCall couldn't join. */
+function RailWhen({ meeting }: { meeting: Meeting }) {
+  const { started_at: started, ended_at: ended } = meeting;
+  const failed = meeting.status === "failed";
+  return (
+    <span
+      className="tabular block truncate text-xs text-muted-foreground"
+      title={(failed && meeting.failure_reason) || undefined}
+    >
+      {formatIstMinute(meeting.created_at)}
+      {started && ended && ` · ${formatDuration(started, ended)}`}
+      {failed && " · Couldn't join"}
+    </span>
   );
 }
 

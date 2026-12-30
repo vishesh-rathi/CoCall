@@ -25,14 +25,12 @@ import { authErrorMessage, meetsPasswordRules, withRedirect } from "@/lib/auth";
 /** First and last name, email and a long password, then the code Clerk emails; or Google, already verified. */
 export function SignUpForm() {
   const { signUp, errors, fetchStatus } = useSignUp();
-  const finish = useFinishAuth();
   const searchParams = useSearchParams();
   const [step, setStep] = useState<"details" | "verify">("details");
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [code, setCode] = useState("");
   const [touched, setTouched] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const google = useGoogleAuth(signUp, setFailure);
@@ -56,68 +54,11 @@ export function SignUpForm() {
     if (error) return;
     const sent = await signUp.verifications.sendEmailCode();
     if (sent.error) return setFailure(authErrorMessage(sent.error));
-    setCode("");
     setStep("verify");
   }
 
-  async function handleCode(submitted: string) {
-    setFailure(null);
-    const { error } = await signUp.verifications.verifyEmailCode({ code: submitted });
-    if (error) {
-      setCode("");
-      return setFailure(authErrorMessage(error));
-    }
-    if (signUp.status === "complete") {
-      await signUp.finalize({ navigate: finish });
-      return;
-    }
-    setFailure(
-      `Almost there: Clerk still needs ${signUp.missingFields.join(", ") || "another step"}.`,
-    );
-  }
-
   if (step === "verify") {
-    return (
-      <div className="space-y-8">
-        <StepIcon>
-          <MailCheckIcon />
-        </StepIcon>
-        <AuthHeading title="Verify your email">
-          Enter the 6-digit code we sent to{" "}
-          <span className="font-medium text-foreground">{signUp.emailAddress ?? email}</span>. It
-          expires in 10 minutes.
-        </AuthHeading>
-        <CodeForm
-          code={code}
-          onChange={setCode}
-          onSubmit={handleCode}
-          error={failure ?? authErrorMessage(errors.fields.code ?? errors.global)}
-          invalid={Boolean(failure || errors.fields.code)}
-          busy={busy}
-          busyLabel="Verifying…"
-        >
-          Verify email
-        </CodeForm>
-        <div className="flex items-center justify-between text-sm text-muted-foreground">
-          <button
-            type="button"
-            onClick={() => {
-              setStep("details");
-              setFailure(null);
-            }}
-            className="inline-flex items-center gap-1.5 hover:text-foreground"
-          >
-            <ArrowLeftIcon className="size-3.5" /> Change email
-          </button>
-          <ResendButton
-            onResend={async () => {
-              const { error } = await signUp.verifications.sendEmailCode();
-              setFailure(authErrorMessage(error));
-            }}
-          />
-        </div>
-      </div>
-    );
+    return <VerifyEmail typedEmail={email} onChangeEmail={() => setStep("details")} />;
   }
 
   return (
@@ -188,6 +129,75 @@ export function SignUpForm() {
         <p className="text-center text-xs leading-relaxed text-balance text-muted-foreground">
           We&apos;ll email you a code to confirm the address is yours.
         </p>
+      </div>
+    </div>
+  );
+}
+
+/** The code Clerk emailed, which proves the address is theirs. */
+function VerifyEmail({
+  typedEmail,
+  onChangeEmail,
+}: {
+  typedEmail: string;
+  onChangeEmail: () => void;
+}) {
+  const { signUp, errors, fetchStatus } = useSignUp();
+  const finish = useFinishAuth();
+  const [code, setCode] = useState("");
+  const [failure, setFailure] = useState<string | null>(null);
+
+  async function handleCode(submitted: string) {
+    setFailure(null);
+    const { error } = await signUp.verifications.verifyEmailCode({ code: submitted });
+    if (error) {
+      setCode("");
+      return setFailure(authErrorMessage(error));
+    }
+    if (signUp.status === "complete") {
+      await signUp.finalize({ navigate: finish });
+      return;
+    }
+    setFailure(
+      `Almost there: Clerk still needs ${signUp.missingFields.join(", ") || "another step"}.`,
+    );
+  }
+
+  return (
+    <div className="space-y-8">
+      <StepIcon>
+        <MailCheckIcon />
+      </StepIcon>
+      <AuthHeading title="Verify your email">
+        Enter the 6-digit code we sent to{" "}
+        <span className="font-medium text-foreground">{signUp.emailAddress ?? typedEmail}</span>. It
+        expires in 10 minutes.
+      </AuthHeading>
+      <CodeForm
+        code={code}
+        onChange={setCode}
+        onSubmit={handleCode}
+        error={failure ?? authErrorMessage(errors.fields.code ?? errors.global)}
+        invalid={Boolean(failure || errors.fields.code)}
+        busy={fetchStatus === "fetching"}
+        busyLabel="Verifying…"
+      >
+        Verify email
+      </CodeForm>
+      <div className="flex items-center justify-between text-sm text-muted-foreground">
+        <button
+          type="button"
+          onClick={onChangeEmail}
+          className="inline-flex items-center gap-1.5 hover:text-foreground"
+        >
+          <ArrowLeftIcon className="size-3.5" /> Change email
+        </button>
+        <ResendButton
+          onResend={async () => {
+            const { error } = await signUp.verifications.sendEmailCode();
+            setFailure(authErrorMessage(error));
+          }}
+        />
       </div>
     </div>
   );

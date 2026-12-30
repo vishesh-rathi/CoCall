@@ -26,6 +26,28 @@ function selectingAbove(end: HTMLElement): boolean {
 }
 
 /**
+ * Scrolls to what has grown onto the list since its end was at `last`. Where the end is then, or
+ * null when the reader is past it and nothing moved.
+ */
+function keepInView(end: HTMLElement, last: Place | null): Place | null {
+  const now = placeOf(end);
+  const before = last ?? now;
+  const moved = now.top - before.top;
+  // On the page itself, so whatever the reader scrolled since isn't counted as growth.
+  const grew = Math.max(0, moved + now.scrollY - before.scrollY);
+  // Worked out, not taken from `endIs`: the scroll event that says so may still be to come.
+  const was = whereIs(now.top - grew);
+  if (was === "below") return null;
+  // On a page already scrolled, the end stays where it was: new items push the older ones up,
+  // not what's under the list down from beneath the reader's pointer. It moved less than the
+  // list grew if the browser's own scroll anchoring made up for some of it.
+  const pushed = Math.min(moved, grew);
+  if (now.scrollY > 0 && pushed > 0) window.scrollBy(0, pushed);
+  if (was === "in_view") end.scrollIntoView?.({ block: "nearest" });
+  return placeOf(end);
+}
+
+/**
  * Keeps the newest item in view while `enabled`, unless the reader scrolled away: up to read
  * back, or down past the list to whatever the page has under it. `behind` is whether newer items
  * are out of view below.
@@ -58,21 +80,8 @@ export function useFollowLatest(count: number, enabled: boolean) {
   // Before the browser paints, so nothing is seen to jump.
   useLayoutEffect(() => {
     if (!enabled || endIs === "below" || !end.current || selectingAbove(end.current)) return;
-    const now = placeOf(end.current);
-    const before = last.current ?? now;
-    const moved = now.top - before.top;
-    // On the page itself, so whatever the reader scrolled since isn't counted as growth.
-    const grew = Math.max(0, moved + now.scrollY - before.scrollY);
-    // Worked out, not taken from `endIs`: the scroll event that says so may still be to come.
-    const was = whereIs(now.top - grew);
-    if (was === "below") return;
-    // On a page already scrolled, the end stays where it was: new items push the older ones up,
-    // not what's under the list down from beneath the reader's pointer. It moved less than the
-    // list grew if the browser's own scroll anchoring made up for some of it.
-    const pushed = Math.min(moved, grew);
-    if (now.scrollY > 0 && pushed > 0) window.scrollBy(0, pushed);
-    if (was === "in_view") end.current.scrollIntoView?.({ block: "nearest" });
-    last.current = placeOf(end.current);
+    const place = keepInView(end.current, last.current);
+    if (place) last.current = place;
   }, [count, enabled, endIs]);
 
   const jumpToLatest = () => end.current?.scrollIntoView?.({ behavior: "smooth", block: "end" });

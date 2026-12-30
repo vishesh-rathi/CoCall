@@ -9,6 +9,9 @@ import { sameJson } from "@/lib/same";
 
 const REFRESH_INTERVAL_MS = 5000;
 
+const accessEnded = (error: unknown) =>
+  error instanceof ApiError && (error.status === 403 || error.status === 404);
+
 /**
  * The meeting, re-read while the backend may still change its status. `onChanged` takes the
  * meeting as a change here left it, over any read that began before the change was made.
@@ -43,7 +46,7 @@ export function useMeeting(
         if (stopped) return;
         // Access can end while the socket is offline. Clear the entire meeting
         // even if a transient error was already shown.
-        if (error instanceof ApiError && (error.status === 403 || error.status === 404)) {
+        if (accessEnded(error)) {
           onRefused(true);
           return;
         }

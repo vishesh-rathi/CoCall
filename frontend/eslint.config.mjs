@@ -5,6 +5,10 @@ import nextTs from "eslint-config-next/typescript";
 export default defineConfig([
   ...nextVitals,
   ...nextTs,
+  {
+    ignores: ["**/*.test.{ts,tsx}", "components/ui/**"],
+    rules: { complexity: ["error", 10] },
+  },
   globalIgnores([
     ".next/**",
     "out/**",

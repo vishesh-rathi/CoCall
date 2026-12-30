@@ -64,21 +64,14 @@ export function ArtifactsCard({ meetingId, live, sourceRevision, report, onSumma
   /** Whether anything was typed in the New Artifact form, and closing it is being confirmed. */
   const [typed, setTyped] = useState(false);
   const [discarding, setDiscarding] = useState(false);
-  const [opened, setOpened] = useState<string | null>(null);
-  const [revising, setRevising] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<Artifact | null>(null);
   const [wide, setWide] = useState(false);
-  const writing = artifacts?.some(inProgress) ?? false;
-  const count = artifacts?.length ?? 0;
+  const writing = useSummary(artifacts, onSummary);
 
   function loadThemes() {
     setError(null);
     deckThemes.load().catch(handleError);
   }
-
-  useEffect(() => {
-    onSummary?.({ count, writing });
-  }, [onSummary, count, writing]);
 
   function closeForm() {
     setCreating(false);
@@ -112,43 +105,13 @@ export function ArtifactsCard({ meetingId, live, sourceRevision, report, onSumma
       }
     >
       {error && !creating && <ErrorAlert className="mb-4">{error}</ErrorAlert>}
-      {artifacts === null ? (
-        <div className="space-y-2">
-          <Skeleton className="h-12 w-full rounded-lg" />
-          <Skeleton className="h-12 w-full rounded-lg" />
-        </div>
-      ) : artifacts.length === 0 ? (
-        <EmptyState icon={FileTextIcon} title="No Artifacts yet" tone="brand">
-          Ask CoCall for a recap, proposal, deck or spreadsheet, made from this meeting.
-        </EmptyState>
-      ) : (
-        <ul aria-label="Artifacts" className="-mx-2 space-y-0.5">
-          {artifacts.map((artifact) => (
-            <ArtifactItem
-              key={artifact.id}
-              meetingId={meetingId}
-              artifact={artifact}
-              writing={writing}
-              open={opened === artifact.id}
-              revising={revising === artifact.id}
-              onToggle={() => {
-                setOpened((current) => (current === artifact.id ? null : artifact.id));
-                setRevising(null);
-              }}
-              onStartRevising={() => {
-                setOpened(artifact.id);
-                setRevising(artifact.id);
-              }}
-              // A late reply closes its own box only, not one opened since.
-              onStopRevising={() =>
-                setRevising((current) => (current === artifact.id ? null : current))
-              }
-              onRevise={(change) => attempt(() => revise(artifact.id, change))}
-              onDelete={() => setDeleting(artifact)}
-            />
-          ))}
-        </ul>
-      )}
+      <ArtifactList
+        meetingId={meetingId}
+        artifacts={artifacts}
+        writing={writing}
+        onRevise={(id, change) => attempt(() => revise(id, change))}
+        onDelete={setDeleting}
+      />
       <TrashList
         className="mt-4"
         items={trash.map((a) => ({ id: a.id, name: artifactName(a), purgeAt: a.purge_at }))}
@@ -232,5 +195,74 @@ export function ArtifactsCard({ meetingId, live, sourceRevision, report, onSumma
         )}
       </AlertDialog>
     </SideCard>
+  );
+}
+
+/** Reports the summary as it changes; whether an Artifact is being written. */
+function useSummary(artifacts: Artifact[] | null, onSummary: Props["onSummary"]) {
+  const writing = artifacts?.some(inProgress) ?? false;
+  const count = artifacts?.length ?? 0;
+  useEffect(() => {
+    onSummary?.({ count, writing });
+  }, [onSummary, count, writing]);
+  return writing;
+}
+
+type ListProps = {
+  meetingId: string;
+  /** Null until listed. */
+  artifacts: Artifact[] | null;
+  writing: boolean;
+  onRevise: (id: string, change: string) => Promise<boolean>;
+  onDelete: (artifact: Artifact) => void;
+};
+
+/** The rows, one of them open at most. */
+function ArtifactList({ meetingId, artifacts, writing, onRevise, onDelete }: ListProps) {
+  const [opened, setOpened] = useState<string | null>(null);
+  const [revising, setRevising] = useState<string | null>(null);
+
+  if (artifacts === null) {
+    return (
+      <div className="space-y-2">
+        <Skeleton className="h-12 w-full rounded-lg" />
+        <Skeleton className="h-12 w-full rounded-lg" />
+      </div>
+    );
+  }
+  if (artifacts.length === 0) {
+    return (
+      <EmptyState icon={FileTextIcon} title="No Artifacts yet" tone="brand">
+        Ask CoCall for a recap, proposal, deck or spreadsheet, made from this meeting.
+      </EmptyState>
+    );
+  }
+  return (
+    <ul aria-label="Artifacts" className="-mx-2 space-y-0.5">
+      {artifacts.map((artifact) => (
+        <ArtifactItem
+          key={artifact.id}
+          meetingId={meetingId}
+          artifact={artifact}
+          writing={writing}
+          open={opened === artifact.id}
+          revising={revising === artifact.id}
+          onToggle={() => {
+            setOpened((current) => (current === artifact.id ? null : artifact.id));
+            setRevising(null);
+          }}
+          onStartRevising={() => {
+            setOpened(artifact.id);
+            setRevising(artifact.id);
+          }}
+          // A late reply closes its own box only, not one opened since.
+          onStopRevising={() =>
+            setRevising((current) => (current === artifact.id ? null : current))
+          }
+          onRevise={(change) => onRevise(artifact.id, change)}
+          onDelete={() => onDelete(artifact)}
+        />
+      ))}
+    </ul>
   );
 }
