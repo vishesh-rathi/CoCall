@@ -5,8 +5,11 @@ import type {
   ArtifactColumn,
   ArtifactKind,
   ArtifactLength,
+  ArtifactRequest,
+  ArtifactSource,
   ArtifactVersion,
   ColumnType,
+  DeckOutline,
 } from "@/lib/api";
 import { pickedFileProblem } from "@/lib/files";
 
@@ -35,6 +38,43 @@ const LENGTHS: Record<"document" | "deck", LengthChoice[]> = {
 /** The lengths a kind is asked for; a Spreadsheet has none, its sources deciding its rows. */
 export const lengthsFor = (kind: ArtifactKind): LengthChoice[] =>
   kind === "deck" ? LENGTHS.deck : LENGTHS.document;
+
+/** What an Artifact may be written from, in the order offered and sent. */
+export const SOURCES: { value: ArtifactSource; label: string }[] = [
+  { value: "transcript", label: "Transcript so far" },
+  { value: "shareable", label: "Shareable Materials" },
+  { value: "internal", label: "Internal Materials" },
+];
+
+/** The New Artifact form as filled in; the fields its `kind` doesn't take are ignored. */
+export type ArtifactDraft = {
+  kind: ArtifactKind;
+  request: string;
+  sources: ReadonlySet<ArtifactSource>;
+  columns: ArtifactColumn[];
+  outline: DeckOutline | null;
+  theme: string;
+  length: ArtifactLength;
+};
+
+/** What the form still needs before it can be sent, or null. */
+export function draftProblem({ kind, request, sources, columns }: ArtifactDraft): string | null {
+  if (!request.trim()) return "Say what it should be.";
+  if (kind === "spreadsheet" && columns.length === 0) return "Add at least one column.";
+  if (sources.size === 0) return "Tick at least one thing to use.";
+  return null;
+}
+
+export function artifactRequest(draft: ArtifactDraft): ArtifactRequest {
+  const { kind, columns, outline, theme, length } = draft;
+  const shared = {
+    request: draft.request.trim(),
+    sources: SOURCES.map((s) => s.value).filter((s) => draft.sources.has(s)),
+  };
+  if (kind === "spreadsheet") return { ...shared, kind, columns };
+  if (kind === "document") return { ...shared, kind, length };
+  return outline ? { ...shared, kind, outline, theme } : { ...shared, kind, length, theme };
+}
 
 /** The most slides a Deck's Outline may ask for. */
 export const MAX_OUTLINE_SLIDES = 20;

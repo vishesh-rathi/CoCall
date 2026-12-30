@@ -26,6 +26,7 @@ import {
   setWebChecks,
 } from "@/lib/api";
 import { PLATFORM_LABELS } from "@/lib/meeting";
+import { keepReading } from "@/lib/reading";
 import { formatIstMinute } from "@/lib/time";
 import { PURGE_NOTICE } from "@/lib/trash";
 import { useApiErrors } from "@/hooks/useApiErrors";
@@ -34,11 +35,18 @@ import { cn } from "@/lib/utils";
 export function MeetingSettings({ meetingId }: { meetingId: string }) {
   const router = useRouter();
   const [meeting, setMeeting] = useState<Meeting | null>(null);
-  const { error, handleError, attempt } = useApiErrors();
+  const { error, reportRead, attempt } = useApiErrors();
 
-  useEffect(() => {
-    getMeeting(meetingId).then(setMeeting, handleError);
-  }, [meetingId, handleError]);
+  useEffect(
+    () =>
+      keepReading({
+        source: "meeting",
+        read: () => getMeeting(meetingId),
+        onRead: setMeeting,
+        report: reportRead,
+      }).stop,
+    [meetingId, reportRead],
+  );
 
   const change = (action: () => Promise<Meeting>) =>
     attempt(async () => setMeeting(await action()));

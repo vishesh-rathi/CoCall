@@ -71,6 +71,11 @@ export function ArtifactsCard({ meetingId, live, sourceRevision, report, onSumma
   const writing = artifacts?.some(inProgress) ?? false;
   const count = artifacts?.length ?? 0;
 
+  function loadThemes() {
+    setError(null);
+    deckThemes.load().catch(handleError);
+  }
+
   useEffect(() => {
     onSummary?.({ count, writing });
   }, [onSummary, count, writing]);
@@ -134,7 +139,10 @@ export function ArtifactsCard({ meetingId, live, sourceRevision, report, onSumma
                 setOpened(artifact.id);
                 setRevising(artifact.id);
               }}
-              onStopRevising={() => setRevising(null)}
+              // A late reply closes its own box only, not one opened since.
+              onStopRevising={() =>
+                setRevising((current) => (current === artifact.id ? null : current))
+              }
               onRevise={(change) => attempt(() => revise(artifact.id, change))}
               onDelete={() => setDeleting(artifact)}
             />
@@ -176,12 +184,13 @@ export function ArtifactsCard({ meetingId, live, sourceRevision, report, onSumma
               writing={writing}
               onKindChange={(kind) => {
                 setWide(kind !== "document");
-                if (kind === "deck") deckThemes.load().catch(handleError);
+                if (kind === "deck") loadThemes();
               }}
               onReadOutline={(file) =>
                 readPicked(outlineFileProblem(file), () => readOutline(meetingId, file))
               }
               themes={deckThemes.themes}
+              onRetryThemes={deckThemes.failed ? loadThemes : undefined}
               onUploadTheme={(file) =>
                 readPicked(themeFileProblem(file), () => deckThemes.upload(file))
               }

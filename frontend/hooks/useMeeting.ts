@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError, getMeeting, type Meeting } from "@/lib/api";
 import { isActive } from "@/lib/meeting";
 import { isLasting, type ReportRead } from "@/lib/reading";
+import { sameJson } from "@/lib/same";
 
 const REFRESH_INTERVAL_MS = 5000;
 
@@ -33,7 +34,10 @@ export function useMeeting(
         const latest = await getMeeting(meetingId);
         if (stopped) return;
         report("meeting", null);
-        if (changes.current === before) setMeeting(latest);
+        // An equal re-read keeps the same object, so the page isn't drawn again for it.
+        if (changes.current === before) {
+          setMeeting((known) => (sameJson(known, latest) ? known : latest));
+        }
         if (isActive(latest.status)) timer = setTimeout(load, REFRESH_INTERVAL_MS);
       } catch (error) {
         if (stopped) return;

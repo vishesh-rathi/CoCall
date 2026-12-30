@@ -45,6 +45,10 @@ describe("The Ask panel on the meeting page", () => {
       id,
       question: `Q${id}?`,
       answer: `A${id}.`,
+      from_transcript: null,
+      materials: null,
+      citations: null,
+      web_sources: null,
       asked_at: FIRST.started_at,
       ...extra,
     });
@@ -92,6 +96,10 @@ describe("The Ask panel on the meeting page", () => {
                   question: "Q?",
                   answer: "A.",
                   found: true,
+                  from_transcript: null,
+                  materials: null,
+                  citations: null,
+                  web_sources: null,
                   asked_at: FIRST.started_at,
                 },
               });

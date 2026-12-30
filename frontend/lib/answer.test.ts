@@ -149,6 +149,10 @@ describe("sourcesOf", () => {
     question: "Q?",
     answer: "A.",
     found: true,
+    from_transcript: null,
+    materials: null,
+    citations: null,
+    web_sources: null,
     asked_at: "2026-11-20T10:00:00Z",
     ...extra,
   });
@@ -161,7 +165,7 @@ describe("sourcesOf", () => {
         from_transcript: true,
         materials: ["a.pdf", "b.pdf"],
         citations: [citation],
-        web_sources: [{ title: "T", url: "https://x.in/p", site: "x.in" }],
+        web_sources: [{ title: "T", url: "https://x.in/p", site: "x.in", published: null }],
       }),
     );
     expect(sources.map((source) => source.key)).toEqual([

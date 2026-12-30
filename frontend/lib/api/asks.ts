@@ -17,7 +17,7 @@ const AskWebSourceSchema = z.object({
   url: z.string(),
   /** The site's domain, such as "rbi.org.in". */
   site: z.string(),
-  published: z.string().nullable().optional(),
+  published: z.string().nullable(),
 });
 
 const AskTurnSchema = z.object({
@@ -28,13 +28,13 @@ const AskTurnSchema = z.object({
   /** False when neither the call nor the Materials held the answer. */
   found: z.boolean(),
   /** Whether the answer rests on what was said; null for answers kept before this was. */
-  from_transcript: z.boolean().nullable().optional(),
+  from_transcript: z.boolean().nullable(),
   /** The Materials the answer rests on; null for answers kept before this was. */
-  materials: z.array(z.string()).nullable().optional(),
+  materials: z.array(z.string()).nullable(),
   /** The passages the answer rests on; null for answers kept before this was. */
-  citations: z.array(AskCitationSchema).nullable().optional(),
+  citations: z.array(AskCitationSchema).nullable(),
   /** The web pages the answer rests on; null for answers kept before CoCall used the web. */
-  web_sources: z.array(AskWebSourceSchema).nullable().optional(),
+  web_sources: z.array(AskWebSourceSchema).nullable(),
   asked_at: z.string(),
 });
 

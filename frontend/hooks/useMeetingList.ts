@@ -49,10 +49,12 @@ export function useMeetingList<T>(
         void refresh();
         return;
       }
-      const behind = reading.current?.state() === "failing";
+      // A read under way or failing may hold another Panel's change: the edit drops it, so
+      // read again.
+      const unread = reading.current?.state() !== "read";
       reading.current?.stop();
       setItems((current) => update(current ?? []));
-      if (behind) void refresh();
+      if (unread) void refresh();
     },
     [revision, refresh],
   );

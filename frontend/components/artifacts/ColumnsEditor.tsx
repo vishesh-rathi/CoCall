@@ -13,11 +13,11 @@ import {
   ToggleRightIcon,
   Trash2Icon,
   TypeIcon,
-  XIcon,
 } from "lucide-react";
 import { type FormEvent, type KeyboardEvent, useId, useRef, useState } from "react";
 
-import { CountedLabel, TextArea } from "@/components/artifacts/Fields";
+import { CountedLabel, FieldError, TextArea } from "@/components/artifacts/Fields";
+import { OptionsInput } from "@/components/artifacts/OptionsInput";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -37,7 +37,6 @@ import {
   columnTypeLabel,
   withOption,
 } from "@/lib/artifacts";
-import { isComposing } from "@/lib/keyboard";
 import { cn } from "@/lib/utils";
 
 const TYPE_ICONS: Record<ColumnType, LucideIcon> = {
@@ -71,8 +70,16 @@ export function ColumnsEditor({ columns, onChange }: Props) {
   const [dragged, setDragged] = useState<number | null>(null);
   const [over, setOver] = useState<number | null>(null);
   const [announcement, setAnnouncement] = useState("");
+  /** The row to focus once the dialog closes, when what opened it is gone. */
+  const focusRow = useRef<number | null>(null);
 
   function save(column: ArtifactColumn) {
+    // A first column removes the empty state's button; a new name remounts the row.
+    const openerGone =
+      editing === "new"
+        ? columns.length === 0
+        : columns[editing!]!.name.toLowerCase() !== column.name.toLowerCase();
+    if (openerGone) focusRow.current = editing === "new" ? 0 : editing;
     onChange(
       editing === "new"
         ? [...columns, column]
@@ -154,6 +161,7 @@ export function ColumnsEditor({ columns, onChange }: Props) {
               {columns.map((column, at) => (
                 <ColumnRow
                   key={column.name.toLowerCase()}
+                  editId={`${id}-edit-${at}`}
                   column={column}
                   position={at + 1}
                   count={columns.length}
@@ -204,6 +212,12 @@ export function ColumnsEditor({ columns, onChange }: Props) {
             adding={editing === "new"}
             onSave={save}
             onCancel={() => setEditing(null)}
+            onCloseAutoFocus={(event) => {
+              if (focusRow.current === null) return;
+              event.preventDefault();
+              document.getElementById(`${id}-edit-${focusRow.current}`)?.focus();
+              focusRow.current = null;
+            }}
           />
         )}
       </Dialog>
@@ -212,6 +226,7 @@ export function ColumnsEditor({ columns, onChange }: Props) {
 }
 
 type RowProps = {
+  editId: string;
   column: ArtifactColumn;
   position: number;
   count: number;
@@ -228,6 +243,7 @@ type RowProps = {
 };
 
 function ColumnRow({
+  editId,
   column,
   position,
   count,
@@ -296,6 +312,7 @@ function ColumnRow({
         />
       </button>
       <button
+        id={editId}
         type="button"
         onClick={onEdit}
         aria-label={`Edit ${column.name}`}
@@ -349,30 +366,27 @@ function ColumnRow({
   );
 }
 
-/** Whether every one of `added` can join `options` whole. */
-function allFit(options: string[], added: string[]): boolean {
-  const distinct = new Set([...options, ...added].map((o) => o.trim().toLowerCase()));
-  distinct.delete("");
-  return (
-    distinct.size <= COLUMN_LIMITS.options &&
-    added.every((option) => option.trim().length <= COLUMN_LIMITS.option)
-  );
-}
-
 type DialogProps = {
   initial: ArtifactColumn;
   others: ArtifactColumn[];
   adding: boolean;
   onSave: (column: ArtifactColumn) => void;
   onCancel: () => void;
+  onCloseAutoFocus: (event: Event) => void;
 };
 
 /** One column's fields, in a dialog over the New Artifact one. */
-function ColumnDialog({ initial, others, adding, onSave, onCancel }: DialogProps) {
+function ColumnDialog({
+  initial,
+  others,
+  adding,
+  onSave,
+  onCancel,
+  onCloseAutoFocus,
+}: DialogProps) {
   const id = useId();
   const [column, setColumn] = useState(initial);
   const [option, setOption] = useState("");
-  const [crowded, setCrowded] = useState(false);
   const [tried, setTried] = useState(false);
   const nameRef = useRef<HTMLInputElement>(null);
   const optionsRef = useRef<HTMLInputElement>(null);
@@ -389,10 +403,6 @@ function ColumnDialog({ initial, others, adding, onSave, onCancel }: DialogProps
 
   function change(fields: Partial<ArtifactColumn>) {
     setColumn((current) => ({ ...current, ...fields }));
-  }
-
-  function addOptions(typed: string[]) {
-    setColumn((current) => ({ ...current, options: typed.reduce(withOption, current.options) }));
   }
 
   function handleSubmit(event: FormEvent) {
@@ -415,6 +425,7 @@ function ColumnDialog({ initial, others, adding, onSave, onCancel }: DialogProps
       className="max-w-lg"
       // A stray click outside would throw away what was typed.
       onInteractOutside={(event) => event.preventDefault()}
+      onCloseAutoFocus={onCloseAutoFocus}
     >
       <DialogHeader>
         <DialogTitle>{label}</DialogTitle>
@@ -489,97 +500,17 @@ function ColumnDialog({ initial, others, adding, onSave, onCancel }: DialogProps
           </div>
         </fieldset>
         {column.type === "enum" && (
-          <div className="space-y-1.5">
-            <CountedLabel
-              htmlFor={`${id}-options`}
-              count={`${column.options.length} of ${COLUMN_LIMITS.options}`}
-            >
-              Options
-            </CountedLabel>
-            <div
-              onClick={() => optionsRef.current?.focus()}
-              className={cn(
-                "flex min-h-10 cursor-text flex-wrap items-center gap-1.5 rounded-lg border bg-card px-2 py-1.5 transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/30",
-                problems.options && "border-destructive",
-              )}
-            >
-              {column.options.map((existing) => (
-                <span
-                  key={existing}
-                  className="inline-flex max-w-full items-center gap-0.5 rounded-md bg-muted py-0.5 pr-0.5 pl-2 text-xs"
-                >
-                  <span className="truncate">{existing}</span>
-                  <button
-                    type="button"
-                    aria-label={`Remove option ${existing}`}
-                    onClick={() =>
-                      change({ options: column.options.filter((other) => other !== existing) })
-                    }
-                    className="grid size-4 place-items-center rounded text-muted-foreground outline-none hover:bg-foreground/10 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
-                  >
-                    <XIcon className="size-3" aria-hidden="true" />
-                  </button>
-                </span>
-              ))}
-              <input
-                ref={optionsRef}
-                id={`${id}-options`}
-                value={option}
-                maxLength={COLUMN_LIMITS.option}
-                autoComplete="off"
-                disabled={column.options.length >= COLUMN_LIMITS.options}
-                placeholder={column.options.length ? "Add another" : "e.g. Won, Lost, Open"}
-                aria-invalid={problems.options ? true : undefined}
-                aria-describedby={describedBy("options", `${id}-options-hint`)}
-                onChange={(event) => {
-                  setCrowded(false);
-                  // A typed comma separates options.
-                  const parts = event.target.value.split(",");
-                  const pending = parts.pop() ?? "";
-                  if (parts.length) addOptions(parts);
-                  setOption(pending);
-                }}
-                onPaste={(event) => {
-                  // A one-line input would run pasted lines together: each line, cell or
-                  // comma-separated part is an option of its own.
-                  const pasted = event.clipboardData.getData("text");
-                  if (!/[,\n\t]/.test(pasted)) return;
-                  event.preventDefault();
-                  const parts = (option + pasted).split(/[,\n\t]/);
-                  const pending = /[,\n\t]$/.test(pasted) ? "" : (parts.pop() ?? "");
-                  addOptions(parts);
-                  setOption(pending.slice(0, COLUMN_LIMITS.option));
-                  setCrowded(!allFit(column.options, [...parts, pending]));
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && !isComposing(event.nativeEvent) && option.trim()) {
-                    event.preventDefault();
-                    addOptions([option]);
-                    setOption("");
-                  } else if (event.key === "Backspace" && !option && column.options.length) {
-                    change({ options: column.options.slice(0, -1) });
-                  }
-                }}
-                onBlur={() => {
-                  if (!option.trim()) return;
-                  addOptions([option]);
-                  setOption("");
-                }}
-                className="h-6 min-w-32 flex-1 bg-transparent px-1 text-sm outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed"
-              />
-            </div>
-            <FieldError id={`${id}-options-error`} problem={problems.options} />
-            {crowded && (
-              <p role="status" className="text-xs text-destructive">
-                Some of what you pasted didn&apos;t fit: up to {COLUMN_LIMITS.options} options of{" "}
-                {COLUMN_LIMITS.option} characters each.
-              </p>
-            )}
-            <p id={`${id}-options-hint`} className="text-xs text-muted-foreground">
-              Every value in this column will be one of these. Press Enter or type a comma to add
-              one.
-            </p>
-          </div>
+          <OptionsInput
+            ref={optionsRef}
+            id={`${id}-options`}
+            options={column.options}
+            onChange={(update) =>
+              setColumn((current) => ({ ...current, options: update(current.options) }))
+            }
+            pending={option}
+            onPendingChange={setOption}
+            problem={problems.options}
+          />
         )}
         <div className="space-y-1.5">
           <CountedLabel
@@ -613,14 +544,5 @@ function ColumnDialog({ initial, others, adding, onSave, onCancel }: DialogProps
         </div>
       </form>
     </DialogContent>
-  );
-}
-
-function FieldError({ id, problem }: { id: string; problem: string | undefined }) {
-  if (!problem) return null;
-  return (
-    <p id={id} className="text-xs text-destructive">
-      {problem}
-    </p>
   );
 }

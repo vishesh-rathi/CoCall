@@ -35,18 +35,9 @@ export function Conversation({
 }) {
   const { scroller, last, awayFromEnd, onScroll, jumpToEnd } = useStickToEnd(turns);
 
-  if (loadError) {
-    return (
-      <div className="scrollbar-slim min-h-0 flex-1 overflow-y-auto px-4 py-6 sm:px-5">
-        <ErrorAlert>
-          <span>Couldn&apos;t load your conversation: {loadError}</span>
-          <Button variant="outline" size="sm" className="mt-2 bg-card" onClick={onReload}>
-            <RotateCcwIcon data-icon="inline-start" />
-            Try again
-          </Button>
-        </ErrorAlert>
-      </div>
-    );
+  const failed = loadError && <LoadFailed error={loadError} onReload={onReload} />;
+  if (turns === null && failed) {
+    return <div className="scrollbar-slim min-h-0 flex-1 overflow-y-auto">{failed}</div>;
   }
 
   if (turns === null) {
@@ -69,10 +60,18 @@ export function Conversation({
   }
 
   const pending = turns.some((turn) => turn.state === "pending");
-  if (turns.length === 0) return <EmptyConversation onSuggest={onSuggest} />;
+  if (turns.length === 0) {
+    return (
+      <>
+        {failed}
+        <EmptyConversation onSuggest={onSuggest} />
+      </>
+    );
+  }
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
+      {failed}
       <div
         ref={scroller}
         onScroll={onScroll}
@@ -114,6 +113,21 @@ export function Conversation({
           <ArrowDownIcon />
         </Button>
       )}
+    </div>
+  );
+}
+
+/** A failed read of the conversation; whatever was already read stays on screen under it. */
+function LoadFailed({ error, onReload }: { error: string; onReload: () => void }) {
+  return (
+    <div className="shrink-0 px-4 py-6 sm:px-5">
+      <ErrorAlert>
+        <span>Couldn&apos;t load your conversation: {error}</span>
+        <Button variant="outline" size="sm" className="mt-2 bg-card" onClick={onReload}>
+          <RotateCcwIcon data-icon="inline-start" />
+          Try again
+        </Button>
+      </ErrorAlert>
     </div>
   );
 }

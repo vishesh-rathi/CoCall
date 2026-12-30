@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it } from "vitest";
@@ -48,6 +48,27 @@ const names = () =>
     .map((button) => button.getAttribute("aria-label")!.slice("Edit ".length));
 
 describe("ColumnsEditor", () => {
+  it("puts focus on a renamed column's row when its dialog closes", async () => {
+    const user = setup([PLAN]);
+    await user.click(screen.getByRole("button", { name: "Edit Plan" }));
+    const name = within(columnDialog()).getByLabelText("Column name");
+    await user.clear(name);
+    await user.type(name, "Package");
+    await user.click(within(columnDialog()).getByRole("button", { name: "Save changes" }));
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Edit Package" })).toHaveFocus());
+  });
+
+  it("puts focus on the first column added, whose button is gone", async () => {
+    const user = setup();
+    await user.click(screen.getByRole("button", { name: "Add column" }));
+    await user.type(within(columnDialog()).getByLabelText("Column name"), "Plan");
+    await user.type(within(columnDialog()).getByLabelText("Description"), "The plan");
+    await user.click(within(columnDialog()).getByRole("button", { name: "Add column" }));
+
+    await waitFor(() => expect(screen.getByRole("button", { name: "Edit Plan" })).toHaveFocus());
+  });
+
   it("starts empty, inviting the first column", () => {
     setup();
 

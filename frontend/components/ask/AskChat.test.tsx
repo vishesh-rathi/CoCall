@@ -17,6 +17,10 @@ const turn = (question: string, answer: string, found = true) => ({
   question,
   answer,
   found,
+  from_transcript: null,
+  materials: null,
+  citations: null,
+  web_sources: null,
   asked_at: AT,
 });
 
@@ -50,6 +54,23 @@ function questionsShown() {
 }
 
 describe("AskChat", () => {
+  it("keeps the conversation on screen when reading it again fails", async () => {
+    const asked = kept(turn("Seat price?", "₹1,200."));
+    let reads = 0;
+    fakeBackend({
+      [`GET ${PATH}`]: () =>
+        ++reads === 1 ? asked : { status: 503, body: { detail: "Restarting." } },
+    });
+    const { rerender } = render(<AskChat meetingId={ID} materialChanges={0} />);
+    await screen.findByText("₹1,200.");
+
+    rerender(<AskChat meetingId={ID} materialChanges={1} />);
+
+    expect(await screen.findByText(/Restarting\./)).toBeInTheDocument();
+    expect(screen.getByText("₹1,200.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+  });
+
   it("shows the conversation kept so far, oldest first", async () => {
     fakeBackend({
       [`GET ${PATH}`]: kept(turn("Seat price?", "₹1,200."), turn("Discount?", "Ten percent.")),

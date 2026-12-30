@@ -41,13 +41,6 @@ const meeting = {
   failure_reason: null,
 };
 
-it("reads a meeting from a backend that doesn't say whether it hears or why it failed", async () => {
-  const { hearing, failure_reason, ...older } = meeting;
-  replies(json(200, [older]));
-
-  await expect(listMeetings()).resolves.toEqual([{ ...older, hearing, failure_reason }]);
-});
-
 const json = (status: number, body: unknown, headers: Record<string, string> = {}) =>
   new Response(body === undefined ? null : JSON.stringify(body), {
     status,
@@ -322,15 +315,6 @@ describe("parseLiveMessage", () => {
     language: "hi-IN",
     by_agent: false,
   };
-
-  it("reads an Utterance sent before the Agent spoke as a participant's", () => {
-    const older: Record<string, unknown> = { ...utterance };
-    delete older.by_agent;
-    expect(parseLiveMessage(JSON.stringify({ type: "utterance", utterance: older }))).toEqual({
-      type: "utterance",
-      utterance,
-    });
-  });
 
   it("reads each kind of message", () => {
     expect(parseLiveMessage('{"type":"subscribed"}')).toEqual({

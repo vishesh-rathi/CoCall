@@ -18,6 +18,8 @@ type Props = {
   id: string;
   /** Null while they're being listed. */
   themes: DeckThemes | null;
+  /** Lists them again; given only after listing them failed. */
+  onRetry?: () => void;
   value: string;
   onChange: (key: string) => void;
   /** The Theme kept from `file`, or null when it can't be one (the form says why). */
@@ -33,7 +35,7 @@ type Props = {
  * then a tile to upload another, which is chosen as soon as it's read. A radio group, so arrow
  * keys move the choice.
  */
-export function ThemePicker({ id, themes, value, onChange, onUpload, onRemove }: Props) {
+export function ThemePicker({ id, themes, onRetry, value, onChange, onUpload, onRemove }: Props) {
   const picker = useRef<HTMLInputElement>(null);
   const [reading, setReading] = useState(false);
   const [arrived, setArrived] = useState<string | null>(null);
@@ -55,7 +57,11 @@ export function ThemePicker({ id, themes, value, onChange, onUpload, onRemove }:
   return (
     <fieldset aria-describedby={`${id}-chosen`}>
       <legend className="mb-1.5 text-xs font-medium text-muted-foreground">Theme</legend>
-      {themes === null ? (
+      {themes === null && onRetry ? (
+        <Button type="button" variant="outline" size="sm" className="bg-card" onClick={onRetry}>
+          Try again
+        </Button>
+      ) : themes === null ? (
         <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-5" aria-label="Loading themes">
           {Array.from({ length: 5 }, (_, at) => (
             <Skeleton key={at} className="aspect-video w-full rounded-md" />

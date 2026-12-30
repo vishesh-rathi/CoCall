@@ -18,13 +18,19 @@ import {
 export function useDeckThemes() {
   const [themes, setThemes] = useState<DeckThemes | null>(null);
   const [loading, setLoading] = useState(false);
+  /** Whether the latest listing failed, to offer it again. */
+  const [failed, setFailed] = useState(false);
 
   /** Lists them once; later calls keep what's listed. */
   async function load() {
     if (themes !== null || loading) return;
     setLoading(true);
+    setFailed(false);
     try {
       setThemes(await listDeckThemes());
+    } catch (failure) {
+      setFailed(true);
+      throw failure;
     } finally {
       setLoading(false);
     }
@@ -46,5 +52,5 @@ export function useDeckThemes() {
     );
   }
 
-  return { themes, load, upload, remove };
+  return { themes, failed, load, upload, remove };
 }

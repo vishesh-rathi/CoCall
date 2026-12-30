@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useApiErrors } from "@/hooks/useApiErrors";
 import { ApiError, type AskTurn, clearAsks, listAsks, messageOf, SignedOutError } from "@/lib/api";
+import { keepReading } from "@/lib/reading";
 import { markAskSeen, sendAsk, type SentAsk, unseenAsks } from "@/lib/sentAsks";
 
 /** A question on screen: answered (and kept by the backend), awaiting its answer, or failed. */
@@ -30,7 +31,7 @@ const waiting = ({ key, question }: SentAsk): ChatTurn => ({ key, question, stat
  */
 export function useAskConversation(meetingId: string, materialChanges = 0) {
   const [turns, setTurns] = useState<ChatTurn[] | null>(null);
-  const { error: loadError, setError: setLoadError, handleError } = useApiErrors();
+  const { error: loadError, setError: setLoadError, handleError, reportRead } = useApiErrors();
   const [loads, setLoads] = useState(0);
   const { user } = useUser();
   const personId = useRef(user?.id);
@@ -83,11 +84,12 @@ export function useAskConversation(meetingId: string, materialChanges = 0) {
   );
 
   useEffect(() => {
-    let stopped = false;
     const at = edits.current;
-    listAsks(meetingId).then(
-      (kept) => {
-        if (stopped) return;
+    const reading = keepReading({
+      source: "asks",
+      read: () => listAsks(meetingId),
+      report: reportRead,
+      onRead: (kept) => {
         if (edits.current !== at) {
           // A save or clear overtook this snapshot. Read again after the write.
           setLoads((count) => count + 1);
@@ -111,17 +113,11 @@ export function useAskConversation(meetingId: string, materialChanges = 0) {
             return updated ? answered(updated) : item;
           });
         });
-        setLoadError(null);
         for (const asked of left) void follow(asked);
       },
-      (failure: unknown) => {
-        if (!stopped) handleError(failure);
-      },
-    );
-    return () => {
-      stopped = true;
-    };
-  }, [meetingId, setLoadError, handleError, follow, loads, materialChanges]);
+    });
+    return reading.stop;
+  }, [meetingId, reportRead, follow, loads, materialChanges]);
 
   function send(question: string) {
     const asked = sendAsk(personId.current, meetingId, question);

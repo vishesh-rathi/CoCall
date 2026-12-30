@@ -18,8 +18,6 @@ type Option<T extends string> = {
   /** Shown before the label, hidden from screen readers. */
   leading?: ReactNode;
   hint?: string;
-  /** Shown but not choosable (not offered yet); its hint says why. */
-  disabled?: boolean;
 };
 
 type Props<T extends string> = {
@@ -63,9 +61,8 @@ export function SegmentedControl<T extends string>({
     const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
     if (!step) return;
     event.preventDefault();
-    const choosable = options.filter((option) => !option.disabled);
-    const index = choosable.findIndex((option) => option.value === value);
-    const next = choosable[(index + step + choosable.length) % choosable.length];
+    const index = options.findIndex((option) => option.value === value);
+    const next = options[(index + step + options.length) % options.length];
     if (!next) return;
     onChange(next.value);
     items.current.get(next.value)?.focus();
@@ -102,18 +99,14 @@ export function SegmentedControl<T extends string>({
             type="button"
             role="radio"
             aria-checked={checked}
-            // aria-disabled, not disabled: a disabled button gets no hover, so no hint.
-            aria-disabled={option.disabled || undefined}
             tabIndex={checked ? 0 : -1}
-            onClick={() => !option.disabled && onChange(option.value)}
+            onClick={() => onChange(option.value)}
             className={cn(
               "relative z-10 inline-flex flex-1 items-center justify-center gap-1.5 rounded-[0.4375rem] font-semibold whitespace-nowrap transition-[color,transform] duration-200 outline-none focus-visible:ring-2 focus-visible:ring-ring/60",
               size === "sm" ? "px-2.5 text-xs" : "px-3 text-sm",
               checked
                 ? "text-brand-ink"
-                : option.disabled
-                  ? "cursor-not-allowed text-muted-foreground/70"
-                  : "text-muted-foreground hover:text-foreground active:scale-95",
+                : "text-muted-foreground hover:text-foreground active:scale-95",
             )}
           >
             {option.leading && <span aria-hidden="true">{option.leading}</span>}

@@ -25,6 +25,8 @@ export const MEETING = {
   client_name: null,
   owners_side: [],
   purge_at: null,
+  hearing: true,
+  failure_reason: null,
 };
 
 export function anUtterance(id: number, speaker: string, text: string, second: number) {

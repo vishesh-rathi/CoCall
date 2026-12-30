@@ -15,7 +15,7 @@ import {
 import { newer } from "@/lib/artifacts";
 import { keepLive } from "@/lib/liveSocket";
 import { keepReading, type Reading, type ReportRead } from "@/lib/reading";
-import { mergeUtterances, mergeVerdicts } from "@/lib/transcript";
+import { keepUnchanged, mergeUtterances, mergeVerdicts } from "@/lib/transcript";
 
 /** How often a meeting still on is read over HTTP while its websocket is down. */
 const POLL_WHILE_DOWN_MS = 10_000;
@@ -70,7 +70,7 @@ export function useLiveTranscript(
       source: "verdicts",
       read: () => listVerdicts(meetingId),
       onRead: (snapshot) => {
-        setVerdicts(mergeVerdicts(snapshot, pushed));
+        setVerdicts((current) => keepUnchanged(current, mergeVerdicts(snapshot, pushed)));
         setVerdictsLoaded(true);
       },
       report,

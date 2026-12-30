@@ -48,9 +48,11 @@ const languageNames = new Intl.DisplayNames(["en"], { type: "language" });
 export const languageName = (tag: string) => languageNames.of(tag.split("-")[0]!) ?? tag;
 
 /** The languages spoken in `utterances`, by name, in the order first heard. */
-export const languagesHeard = (utterances: Utterance[]) => [
-  ...new Set(utterances.flatMap((u) => (u.language ? [languageName(u.language)] : []))),
-];
+export function languagesHeard(utterances: Utterance[]): string[] {
+  // Each tag named once: naming is far dearer than telling tags apart.
+  const tags = new Set(utterances.flatMap((u) => u.language ?? []));
+  return [...new Set([...tags].map(languageName))];
+}
 
 /** Meetings grouped under "Today", "Yesterday" or their date, in the order given. */
 export function groupByDay(meetings: Meeting[]): [string, Meeting[]][] {

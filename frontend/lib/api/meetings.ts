@@ -27,9 +27,9 @@ const MeetingSchema = z.object({
   /** When a meeting in the Trash is purged for good; null for one not in the Trash. */
   purge_at: z.string().nullable(),
   /** False while CoCall is in the call but has received no audio for a while. */
-  hearing: z.boolean().default(true),
+  hearing: z.boolean(),
   /** Why it failed, as a sentence to show. */
-  failure_reason: z.string().nullable().default(null),
+  failure_reason: z.string().nullable(),
 });
 
 export type MeetingStatus = z.infer<typeof MeetingStatusSchema>;

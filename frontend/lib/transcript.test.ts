@@ -4,6 +4,7 @@ import type { Utterance, Verdict } from "@/lib/api";
 import {
   groupTurns,
   jumpToUtterance,
+  keepUnchanged,
   mergeUtterances,
   mergeVerdicts,
   shownCorrections,
@@ -263,5 +264,36 @@ describe("jumpToUtterance", () => {
 
   it("does nothing for a line not on the page", () => {
     expect(() => jumpToUtterance(404)).not.toThrow();
+  });
+});
+
+describe("merging what's already there", () => {
+  const said = utterance(1, "2026-11-20T10:00:00Z");
+
+  it("hands back the same list for an identical copy, so nothing is drawn again", () => {
+    const current = [said];
+    expect(mergeUtterances(current, [{ ...said }])).toBe(current);
+  });
+
+  it("shows a changed code-mixed text, keeping the other lines as they were", () => {
+    const other = utterance(2, "2026-11-20T10:00:05Z");
+    const current = [said, other];
+    const merged = mergeUtterances(current, [{ ...said, code_mixed_text: "naya" }, { ...other }]);
+    expect(merged[0]!.code_mixed_text).toBe("naya");
+    expect(merged[1]).toBe(other);
+  });
+
+  it("keeps the objects a re-read snapshot didn't change, and drops what it withdrew", () => {
+    const [first, second] = [verdict(1, 1), verdict(2, 1)];
+    const current = [first, second];
+    expect(keepUnchanged(current, [{ ...first }, { ...second }])).toBe(current);
+
+    const withdrawn = keepUnchanged(current, [{ ...first }]);
+    expect(withdrawn).toEqual([first]);
+    expect(withdrawn[0]).toBe(first);
+
+    const changed = keepUnchanged(current, [{ ...first }, { ...second, correction: "new" }]);
+    expect(changed[0]).toBe(first);
+    expect(changed[1]!.correction).toBe("new");
   });
 });

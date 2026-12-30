@@ -17,8 +17,8 @@ const UtteranceSchema = z.object({
   /** Every word in Latin script, as Hinglish is typed. */
   code_mixed_text: z.string(),
   language: z.string().nullable(),
-  /** Spoken by the Agent itself; absent from payloads sent before the Agent could speak. */
-  by_agent: z.boolean().default(false),
+  /** Spoken by the Agent itself. */
+  by_agent: z.boolean(),
 });
 
 const TranscriptSchema = z.object({

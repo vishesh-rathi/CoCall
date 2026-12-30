@@ -38,3 +38,12 @@ export function TextArea({ className, ...textarea }: ComponentProps<"textarea">)
     />
   );
 }
+
+export function FieldError({ id, problem }: { id: string; problem: string | undefined }) {
+  if (!problem) return null;
+  return (
+    <p id={id} className="text-xs text-destructive">
+      {problem}
+    </p>
+  );
+}

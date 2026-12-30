@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useState } from "react";
 
 import { messageOf, SignedOutError } from "@/lib/api";
+import type { ReportRead } from "@/lib/reading";
 
 /**
  * Sign-in, then back to this page, as the proxy does for a page opened signed out (the home page
@@ -29,6 +30,12 @@ export function useApiErrors() {
     [router],
   );
 
+  /** For a `keepReading` whose failure shows here, and goes once it reads. */
+  const reportRead = useCallback<ReportRead>(
+    (_source, failure) => (failure === null ? setError(null) : handleError(failure)),
+    [handleError],
+  );
+
   /** Makes a change, in place of the last one's error; whether it was made. */
   async function attempt(change: () => Promise<void>): Promise<boolean> {
     setError(null);
@@ -41,5 +48,5 @@ export function useApiErrors() {
     }
   }
 
-  return { error, setError, handleError, attempt };
+  return { error, setError, handleError, reportRead, attempt };
 }

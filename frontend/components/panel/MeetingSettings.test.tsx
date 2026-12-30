@@ -15,6 +15,23 @@ const aMeeting = (overrides: Record<string, unknown> = {}) => ({
 });
 
 describe("MeetingSettings", () => {
+  it("reads the meeting again after a passing failure", async () => {
+    let reads = 0;
+    fakeBackend({
+      [`GET ${PATH}`]: () =>
+        ++reads === 1
+          ? { status: 503, body: { detail: "Restarting." } }
+          : { status: 200, body: aMeeting() },
+    });
+    render(<MeetingSettings meetingId={ID} />);
+
+    expect(await screen.findByText("Restarting.")).toBeInTheDocument();
+    expect(
+      await screen.findByLabelText(/delegate email/i, {}, { timeout: 3000 }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Restarting.")).not.toBeInTheDocument();
+  });
+
   it("lets the Owner add a Delegate by email", async () => {
     const requests = fakeBackend({
       [`GET ${PATH}`]: { status: 200, body: aMeeting() },

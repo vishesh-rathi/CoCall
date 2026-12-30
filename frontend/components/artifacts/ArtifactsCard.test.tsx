@@ -405,6 +405,27 @@ describe("ArtifactsCard", () => {
       expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe("nord");
     });
 
+    it("offers to list the Themes again when they couldn't be listed", async () => {
+      let reads = 0;
+      backend({
+        [`GET ${PATH}`]: { status: 200, body: [] },
+        [`GET ${THEMES}`]: () =>
+          ++reads === 1
+            ? { status: 503, body: { detail: "Themes are away." } }
+            : { status: 200, body: { presets: PRESETS, uploaded: [] } },
+      });
+      const user = userEvent.setup();
+      render(card());
+      const dialog = await openNew(user);
+      await user.click(within(dialog).getByRole("radio", { name: "Deck" }));
+      expect(await within(dialog).findByText("Themes are away.")).toBeInTheDocument();
+
+      await user.click(within(dialog).getByRole("button", { name: "Try again" }));
+
+      expect(await within(dialog).findByRole("radio", { name: "Nord" })).toBeInTheDocument();
+      expect(within(dialog).queryByText("Themes are away.")).not.toBeInTheDocument();
+    });
+
     it("starts the next Deck in the Theme last chosen, while it's still on offer", async () => {
       window.localStorage.setItem(THEME_STORAGE_KEY, "nord");
       backend({ [`GET ${PATH}`]: { status: 200, body: [] } });
@@ -869,6 +890,35 @@ describe("ArtifactsCard", () => {
     await openRow(user, /v2/);
     await user.click(screen.getByRole("button", { name: "Revise" }));
     expect(box()).toHaveValue("Shorter pricing");
+  });
+
+  it("leaves another Artifact's Revise box open when an earlier Revision is answered", async () => {
+    const first = anArtifact();
+    const second = anArtifact({
+      id: "a-2",
+      versions: [aVersion({ title: "Proposal for Acme" })],
+    });
+    const reply = Promise.withResolvers<{ status: number; body: unknown }>();
+    const requests = backend({
+      [`GET ${PATH}`]: { status: 200, body: [first, second] },
+      [`POST ${PATH}/a-1/revisions`]: () => reply.promise,
+    });
+    const user = userEvent.setup();
+    render(card());
+    await openRow(user, /^follow-up for acme/i);
+    await user.click(screen.getByRole("button", { name: "Revise" }));
+    await user.type(screen.getByLabelText("What should change?"), "Shorter");
+    await user.click(
+      within(screen.getByRole("form", { name: /^Revise/ })).getByRole("button", { name: "Revise" }),
+    );
+    await openRow(user, /^proposal for acme/i);
+    await user.click(screen.getByRole("button", { name: "Revise" }));
+
+    reply.resolve({ status: 201, body: first });
+    await waitFor(() => expect(requests.some((r) => r.method === "POST")).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(screen.getByRole("form", { name: "Revise Proposal for Acme" })).toBeInTheDocument();
   });
 
   it("asks before Escape throws away what was typed for a new Artifact", async () => {

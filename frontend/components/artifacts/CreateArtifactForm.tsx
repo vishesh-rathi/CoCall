@@ -23,11 +23,14 @@ import type {
   DeckThemes,
 } from "@/lib/api";
 import {
+  artifactRequest,
+  draftProblem,
   lengthsFor,
   MAX_OUTLINE_SLIDES,
   MAX_REQUEST_CHARS,
   OUTLINE_FILE_TYPES,
   REVIEW_INK,
+  SOURCES,
 } from "@/lib/artifacts";
 import { DEFAULT_THEME, startingTheme, THEME_STORAGE_KEY } from "@/lib/deckThemes";
 import { cn } from "@/lib/utils";
@@ -39,12 +42,6 @@ const KINDS: { value: ArtifactKind; label: string }[] = [
   { value: "deck", label: "Deck" },
 ];
 
-const SOURCES: { value: ArtifactSource; label: string }[] = [
-  { value: "transcript", label: "Transcript so far" },
-  { value: "shareable", label: "Shareable Materials" },
-  { value: "internal", label: "Internal Materials" },
-];
-
 type FormProps = {
   /** Another Artifact of this meeting is being written: one at a time. */
   writing: boolean;
@@ -54,6 +51,8 @@ type FormProps = {
   onKindChange: (kind: ArtifactKind) => void;
   /** The Deck Themes on offer; null until listed. */
   themes: DeckThemes | null;
+  /** Lists them again; given only after listing them failed. */
+  onRetryThemes?: () => void;
   /** The Theme kept from a file, or null when it can't be one (the card says why). */
   onUploadTheme: (file: File) => Promise<DeckTheme | null>;
   onRemoveTheme: (theme: DeckTheme) => Promise<boolean>;
@@ -72,6 +71,7 @@ export function CreateArtifactForm({
   onReadOutline,
   onKindChange,
   themes,
+  onRetryThemes,
   onUploadTheme,
   onRemoveTheme,
 }: FormProps) {
@@ -94,17 +94,9 @@ export function CreateArtifactForm({
   // Files being read: an Outline or Theme picked just now must not be left out of the request.
   const [reading, setReading] = useState(0);
   const [sending, setSending] = useState(false);
-  const asked = request.trim();
-  const problem =
-    asked.length === 0
-      ? "Say what it should be."
-      : sheet && columns.length === 0
-        ? "Add at least one column."
-        : sources.size === 0
-          ? "Tick at least one thing to use."
-          : null;
+  const draft = { kind, request, sources, columns, outline, theme, length };
+  const problem = draftProblem(draft);
   const canCreate = problem === null && !sending && !writing && !(deck && reading > 0);
-
   function toggle(source: ArtifactSource, on: boolean) {
     setSources((current) => {
       const next = new Set(current);
@@ -127,16 +119,7 @@ export function CreateArtifactForm({
     event.preventDefault();
     if (!canCreate) return;
     setSending(true);
-    const used = SOURCES.map((s) => s.value).filter((s) => sources.has(s));
-    await onCreate(
-      kind === "spreadsheet"
-        ? { kind, request: asked, sources: used, columns }
-        : kind === "deck"
-          ? outline
-            ? { kind, request: asked, sources: used, outline, theme }
-            : { kind, request: asked, length, sources: used, theme }
-          : { kind, request: asked, length, sources: used },
-    );
+    await onCreate(artifactRequest(draft));
     setSending(false);
   }
 
@@ -177,6 +160,7 @@ export function CreateArtifactForm({
         <ThemePicker
           id={`${id}-theme`}
           themes={themes}
+          onRetry={onRetryThemes}
           value={theme}
           onChange={(key) => {
             setPicked(key);

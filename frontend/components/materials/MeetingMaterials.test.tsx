@@ -361,6 +361,8 @@ describe("MeetingMaterials", () => {
       [`GET ${PATH}`]: () => {
         reads += 1;
         if (reads === 1) return { status: 200, body: indexing };
+        // Any read after the delete no longer holds the Material.
+        if (reads > 2) return { status: 200, body: indexing.slice(1) };
         // The poll's read: answered only after the delete, with the list from before it.
         return new Promise((resolve) => {
           releaseStale = () => resolve({ status: 200, body: indexing });

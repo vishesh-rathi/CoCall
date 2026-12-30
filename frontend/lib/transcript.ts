@@ -1,4 +1,5 @@
 import type { Utterance, Verdict } from "@/lib/api";
+import { sameJson } from "@/lib/same";
 
 /**
  * The Utterances of both lists, each once (by id), in Transcript order. Live and stored
@@ -14,6 +15,7 @@ export const mergeVerdicts = (current: Verdict[], incoming: Verdict[]) =>
 /**
  * `current` (already in order) with `incoming` added, or replacing items of the same id, ordered
  * by `position` then id. A live item usually comes after all the others, so it's appended unsorted.
+ * An identical copy changes nothing, down to the objects, so nothing is drawn again for it.
  */
 function mergeById<T extends { id: number }>(
   current: T[],
@@ -31,11 +33,31 @@ function mergeById<T extends { id: number }>(
   });
   if (appends) return [...current, ...incoming];
 
-  for (const item of incoming) byId.set(item.id, item);
+  let changed = false;
+  for (const item of incoming) {
+    if (sameJson(byId.get(item.id), item)) continue;
+    byId.set(item.id, item);
+    changed = true;
+  }
+  if (!changed) return current;
   return [...byId.values()]
     .map((item) => ({ item, at: position(item) }))
     .sort((a, b) => a.at - b.at || a.item.id - b.item.id)
     .map(({ item }) => item);
+}
+
+/**
+ * `next`, a whole re-read of `current`, with each item that didn't change kept as the object it
+ * was: `current` itself when none did.
+ */
+export function keepUnchanged<T extends { id: number }>(current: T[], next: T[]): T[] {
+  const byId = new Map(current.map((item) => [item.id, item]));
+  const kept = next.map((item) => {
+    const known = byId.get(item.id);
+    return known && sameJson(known, item) ? known : item;
+  });
+  const unchanged = kept.length === current.length && kept.every((item, i) => item === current[i]);
+  return unchanged ? current : kept;
 }
 
 /** Each Utterance's Verdicts, by Utterance id. */

@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import type { Artifact } from "@/lib/api";
 import {
+  type ArtifactDraft,
+  artifactRequest,
+  draftProblem,
   artifactName,
   columnProblems,
   figuresToCheck,
@@ -154,5 +157,48 @@ describe("outlineFileProblem", () => {
     expect(outlineFileProblem(new File([], "plan.md"))).toMatch(/is empty/);
     const large = new File([new Uint8Array(5 * 1024 * 1024 + 1)], "plan.md");
     expect(outlineFileProblem(large)).toMatch(/too large for an Outline/);
+  });
+});
+
+describe("a New Artifact's form", () => {
+  const draft: ArtifactDraft = {
+    kind: "document",
+    request: "  A recap ",
+    sources: new Set(["internal", "transcript"]),
+    columns: [],
+    outline: null,
+    theme: "nord",
+    length: "short",
+  };
+  const plan = { name: "Plan", type: "text" as const, description: "The plan", options: [] };
+  const outline = { filename: "o.md", text: "# One" };
+
+  it("says what's missing, in the order asked", () => {
+    expect(draftProblem({ ...draft, request: "  " })).toBe("Say what it should be.");
+    expect(draftProblem({ ...draft, kind: "spreadsheet" })).toBe("Add at least one column.");
+    expect(draftProblem({ ...draft, sources: new Set() })).toBe("Tick at least one thing to use.");
+    expect(draftProblem(draft)).toBeNull();
+  });
+
+  it("sends only what its kind takes, the sources in a fixed order", () => {
+    const shared = { request: "A recap", sources: ["transcript", "internal"] };
+    expect(artifactRequest(draft)).toEqual({ ...shared, kind: "document", length: "short" });
+    expect(artifactRequest({ ...draft, kind: "spreadsheet", columns: [plan] })).toEqual({
+      ...shared,
+      kind: "spreadsheet",
+      columns: [plan],
+    });
+    expect(artifactRequest({ ...draft, kind: "deck" })).toEqual({
+      ...shared,
+      kind: "deck",
+      length: "short",
+      theme: "nord",
+    });
+    expect(artifactRequest({ ...draft, kind: "deck", outline })).toEqual({
+      ...shared,
+      kind: "deck",
+      outline,
+      theme: "nord",
+    });
   });
 });
