@@ -1,3 +1,4 @@
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
@@ -26,6 +27,7 @@ from app.materials.errors import UnreadableMaterialError
 from app.materials.knowledge_base import Document
 from app.materials.service import COULDNT_INDEX, COULDNT_STORE, COULDNT_UPDATE
 from app.meetings import MeetingRepository
+from app.transcript.live import Change, Live
 from app.transcript.model import MeetingId
 from tests.conftest import create_meeting
 from tests.fakes.injection import MARK, SpotsInjections
@@ -50,11 +52,13 @@ def materials(
     knowledge_base: FakeKnowledgeBase | None = None,
     limits: MaterialLimits | None = None,
     screen: SpotsInjections | None = None,
+    feed: Live[Change] | None = None,
 ) -> MeetingMaterials:
     return MeetingMaterials(
         MaterialRepository(session_factory),
         knowledge_base or FakeKnowledgeBase(),
         fast_model,
+        feed=feed or Live[Change](),
         limits=limits or MaterialLimits(),
         screen=InjectionScreen(screen) if screen is not None else None,
     )
@@ -623,6 +627,7 @@ async def test_a_person_past_their_uploads_an_hour_is_refused_before_anything_is
         MaterialRepository(session_factory),
         knowledge_base,
         NO_KEYTERMS,
+        feed=Live[Change](),
         limits=MaterialLimits(uploads_per_hour=2),
     )
     for name in ("a.txt", "b.txt"):
@@ -992,3 +997,41 @@ async def test_more_keyterms_than_asked_for_are_cut_rather_than_all_lost(
     material = await upload(materials(session_factory, fast_model), meeting.id, "a.txt", b"x y z")
 
     assert len(material.keyterms) == 50
+
+
+async def is_told(changes: AsyncIterator[Change]) -> None:
+    """Fails unless a change was already published."""
+    with anyio.fail_after(0.5):
+        assert await anext(changes) is Change.MATERIALS
+
+
+@pytest.mark.parametrize("ends_as", [DocumentState.INDEXED, DocumentState.FAILED])
+async def test_panels_are_told_when_indexing_ends(
+    session_factory: SessionFactory, ends_as: DocumentState
+) -> None:
+    meeting = await create_meeting(session_factory)
+    feed = Live[Change]()
+    service = materials(session_factory, knowledge_base=FakeKnowledgeBase(state=ends_as), feed=feed)
+    await upload(service, meeting.id, "prices.txt", b"10 lakh")
+
+    async with feed.subscribe(meeting.id) as changes:
+        await service.poll_indexing()
+        await is_told(changes)
+
+        await service.poll_indexing()
+        with anyio.move_on_after(0.05) as nothing_new:
+            await anext(changes)
+        assert nothing_new.cancelled_caught
+
+
+async def test_panels_are_told_when_a_material_is_screened(
+    session_factory: SessionFactory,
+) -> None:
+    meeting = await create_meeting(session_factory)
+    feed = Live[Change]()
+    service = materials(session_factory, screen=SpotsInjections(), feed=feed)
+    await upload(service, meeting.id, "prices.txt", b"10 lakh")
+
+    async with feed.subscribe(meeting.id) as changes:
+        await follow_screening(service, meeting.id)
+        await is_told(changes)

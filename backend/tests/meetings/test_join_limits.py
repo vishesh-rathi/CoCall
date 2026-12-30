@@ -22,6 +22,7 @@ from app.meetings import (
     TooManyActiveMeetingsError,
     TooManyJoinsError,
 )
+from app.transcript.live import Change, Live
 from app.transcript.model import MeetingId
 from tests.fakes.accounts import accounts, signed_in
 from tests.llm.scripted_model import NO_KEYTERMS
@@ -82,7 +83,7 @@ def meetings_with(
     lifetimes: MeetingLifetimes | None = None,
 ) -> Meetings:
     materials = MeetingMaterials(
-        MaterialRepository(session_factory), FakeKnowledgeBase(), NO_KEYTERMS
+        MaterialRepository(session_factory), FakeKnowledgeBase(), NO_KEYTERMS, feed=Live[Change]()
     )
     return Meetings(
         MeetingRepository(session_factory),
@@ -91,6 +92,7 @@ def meetings_with(
         voice_page_url_for=lambda token: f"https://x/voice/{token}",
         contents=materials,
         lifetimes=lifetimes or MeetingLifetimes(),
+        feed=Live[Change](),
         account_of=accounts(session_factory).get,
         join_limits=limits,
     )

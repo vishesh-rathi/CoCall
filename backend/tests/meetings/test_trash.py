@@ -14,6 +14,7 @@ from app.core.db import SessionFactory
 from app.core.lifetimes import MeetingLifetimes
 from app.materials import MaterialId, MaterialRepository, MeetingMaterials
 from app.meetings import MeetingNotFoundError, MeetingRepository, Meetings, Platform
+from app.transcript.live import Change, Live
 from app.transcript.model import MeetingId
 from tests.conftest import create_meeting
 from tests.fakes.accounts import accounts, signed_in
@@ -52,7 +53,9 @@ def services(
     session_factory: SessionFactory,
 ) -> tuple[Meetings, MeetingMaterials, FakeKnowledgeBase, list[MeetingId]]:
     knowledge_base = FakeKnowledgeBase()
-    materials = MeetingMaterials(MaterialRepository(session_factory), knowledge_base, NO_KEYTERMS)
+    materials = MeetingMaterials(
+        MaterialRepository(session_factory), knowledge_base, NO_KEYTERMS, feed=Live[Change]()
+    )
     over: list[MeetingId] = []
 
     async def on_over(meeting_id: MeetingId) -> None:
@@ -67,6 +70,7 @@ def services(
         voice_page_url_for=lambda token: f"https://x/voice/{token}",
         contents=materials,
         lifetimes=lifetimes,
+        feed=Live[Change](),
         account_of=accounts(session_factory).get,
     )
     return meetings, materials, knowledge_base, over

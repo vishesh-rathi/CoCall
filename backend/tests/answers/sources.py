@@ -10,6 +10,7 @@ from app.core.db import SessionFactory
 from app.core.meeting_lookups import OwnerName, OwnersSide
 from app.llm import Model, StreamingModel
 from app.materials import MaterialRepository, MeetingMaterials, Sharing
+from app.transcript.live import Change, Live
 from app.transcript.model import MeetingId, Participant, Utterance
 from app.transcript.repository import TranscriptRepository
 from tests.conftest import create_meeting
@@ -84,7 +85,9 @@ async def stored_meeting(
         at = START + timedelta(seconds=second)
         await transcripts.store(Utterance(meeting.id, PRIYA, at, at, text, "en-IN"))
     knowledge_base = FakeKnowledgeBase()
-    materials = MeetingMaterials(MaterialRepository(session_factory), knowledge_base, NO_KEYTERMS)
+    materials = MeetingMaterials(
+        MaterialRepository(session_factory), knowledge_base, NO_KEYTERMS, feed=Live[Change]()
+    )
     if with_materials:
         shared = await materials.upload(
             meeting.id, filename="pricing.txt", content=SHAREABLE_TEXT.encode(), uploaded_by="a@x"

@@ -12,7 +12,6 @@ import { cn } from "@/lib/utils";
 
 type Props = {
   meetingId: string;
-  materialChanges?: number;
   /** The question box's id, for whatever opens the chat to put the cursor there. */
   composerId?: string;
   /** Shows a close button that calls it. */
@@ -27,18 +26,9 @@ type Props = {
  * kept by the backend, and follow-ups are read against it. One question is answered at a time.
  * It fills its container's height, scrolling the conversation between a fixed header and composer.
  */
-export function AskChat({
-  meetingId,
-  materialChanges,
-  composerId,
-  onClose,
-  onPendingChange,
-  className,
-}: Props) {
-  const { turns, loadError, pending, send, retry, dismiss, clear, reload } = useAskConversation(
-    meetingId,
-    materialChanges,
-  );
+export function AskChat({ meetingId, composerId, onClose, onPendingChange, className }: Props) {
+  const { turns, loadError, pending, send, retry, dismiss, clear, reload } =
+    useAskConversation(meetingId);
   const [draft, setDraft] = useState("");
   const composer = useRef<HTMLTextAreaElement>(null);
   const loaded = turns !== null;

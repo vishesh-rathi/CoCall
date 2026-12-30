@@ -125,7 +125,6 @@ async def upload_material(
             "You've uploaded a lot of files this hour. "
             f"Please try again {wait_for(error.retry_after_s)}.",
         ) from error
-    services.panel_changes.publish(meeting.id, "materials_changed")
     return MaterialView.of(material)
 
 
@@ -148,7 +147,6 @@ async def set_sharing(
 ) -> MaterialView:
     async with _material_errors():
         material = await services.materials.set_sharing(meeting.id, material_id, body.sharing)
-    services.panel_changes.publish(meeting.id, "materials_changed")
     return MaterialView.of(material)
 
 
@@ -165,7 +163,6 @@ async def delete_material(
         await services.materials.delete(
             meeting.id, material_id, by=user.email, permanently=permanently
         )
-    services.panel_changes.publish(meeting.id, "materials_changed")
 
 
 @router.post("/{meeting_id}/materials/{material_id}/restore")
@@ -174,5 +171,4 @@ async def restore_material(
 ) -> MaterialView:
     async with _material_errors():
         material = await services.materials.restore(meeting.id, material_id)
-    services.panel_changes.publish(meeting.id, "materials_changed")
     return MaterialView.of(material)

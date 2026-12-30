@@ -1,14 +1,34 @@
-"""Live push, within this process, of what happens in a meeting to whoever is watching it:
-finalized Utterances, and the Verifier's Verdicts."""
+"""Live push, within this process, of what happens in a meeting to whoever is watching it.
+
+Every module that changes what the Panel shows publishes the change itself, to a `Publisher` of
+its own kind of item. `main` gives them all the same `Live`, so a Panel follows one feed."""
 
 import asyncio
 from collections import defaultdict
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
+from enum import StrEnum
+from typing import Protocol
 
 from app.transcript.model import MeetingId
 
 DEFAULT_MAX_QUEUED = 1000
+
+
+class Change(StrEnum):
+    """Something the Panel reads over HTTP is out of date. It carries no content: the Panel reads
+    it again."""
+
+    MATERIALS = "materials_changed"
+    """Their list, or anything that draws on one: Asks, Verdicts, Artifacts."""
+    ARTIFACTS = "artifacts_changed"
+    CHAT = "chat_changed"
+
+
+class Publisher[T](Protocol):
+    """Where a module tells of its own changes, without knowing who else publishes or listens."""
+
+    def publish(self, meeting_id: MeetingId, item: T, /) -> None: ...
 
 
 class SubscriberFellBehindError(RuntimeError):

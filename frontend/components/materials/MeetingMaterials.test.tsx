@@ -3,10 +3,10 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { MeetingMaterials } from "@/components/materials/MeetingMaterials";
-import { TooltipProvider } from "@/components/ui/tooltip";
 import { INDEXING_POLL_MS } from "@/hooks/useMaterials";
 import { SignedOutError } from "@/lib/api";
 import type { ReportRead } from "@/lib/reading";
+import { aFeed, onPage } from "@/test/meeting-feed";
 import { fakeBackend } from "@/test/fake-backend";
 
 const ID = "6f1c0d4e-0000-4000-8000-000000000001";
@@ -40,12 +40,8 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function showMaterials(report: ReportRead = () => undefined, onProblem = vi.fn()) {
-  render(
-    <TooltipProvider>
-      <MeetingMaterials meetingId={ID} report={report} onProblem={onProblem} />
-    </TooltipProvider>,
-  );
+function showMaterials(report: ReportRead = () => undefined, onProblem = vi.fn(), feed = aFeed()) {
+  render(onPage(<MeetingMaterials meetingId={ID} report={report} onProblem={onProblem} />, feed));
 }
 
 function materialsList() {
@@ -349,6 +345,28 @@ describe("MeetingMaterials", () => {
     expect(requests.filter((r) => r.method === "GET" && r.path === PATH)).toHaveLength(2);
   });
 
+  it("waits to be told of changes while the feed is connected, and asks once it isn't", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let state = "indexing";
+    const requests = backend({
+      [`GET ${PATH}`]: () => ({ status: 200, body: [aMaterial({ state })] }),
+    });
+    const reads = () => requests.filter((r) => r.method === "GET" && r.path === PATH).length;
+    const feed = aFeed({ connected: true });
+    showMaterials(undefined, undefined, feed);
+    await screen.findByText("Indexing");
+
+    await act(() => vi.advanceTimersByTimeAsync(INDEXING_POLL_MS * 3));
+    expect(reads()).toBe(1);
+    feed.outdate("materials");
+    await waitFor(() => expect(reads()).toBe(2));
+
+    feed.set({ connected: false });
+    state = "ready";
+    await act(() => vi.advanceTimersByTimeAsync(INDEXING_POLL_MS));
+    expect(await screen.findByText("Ready")).toBeInTheDocument();
+  });
+
   it("never brings back a deleted Material with a re-read that started before the delete", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     let reads = 0;
@@ -446,16 +464,12 @@ it("does not show Internal after a newer Panel made a file Shareable again", asy
       }),
   });
   const report = vi.fn();
-  const panel = (revision: number) => (
-    <TooltipProvider>
-      <MeetingMaterials meetingId={ID} report={report} materialChanges={revision} />
-    </TooltipProvider>
-  );
-  const { rerender } = render(panel(0));
+  const feed = aFeed();
+  showMaterials(report, undefined, feed);
   const user = userEvent.setup();
   await user.click(await screen.findByRole("radio", { name: "Internal" }));
   listing = aMaterial({ sharing: "shareable", filename: "current.pdf" });
-  rerender(panel(2));
+  feed.outdate("materials");
   await screen.findByText("current.pdf");
   await act(async () => finish());
   expect(screen.getByRole("radio", { name: "Shareable" })).toBeChecked();

@@ -35,6 +35,5 @@ async def mute_chat_answers(
         await services.meetings.mute(meeting.id, Mute.CHAT, body.muted)
     except MeetingOverError as error:
         raise HTTPException(status.HTTP_409_CONFLICT, MEETING_OVER) from error
-    services.panel_changes.publish(meeting.id, "chat_changed")
     log.info("Chat answers of meeting %s %s", meeting.id, "muted" if body.muted else "unmuted")
     return ChatAnswers(muted=services.invocations.is_muted(meeting.id))

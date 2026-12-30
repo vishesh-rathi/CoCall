@@ -2,9 +2,9 @@
 
 import { useMemo, useState } from "react";
 
+import { useFeed } from "@/hooks/useMeetingFeed";
 import { useTrashableList } from "@/hooks/useTrashableList";
 import {
-  type Artifact,
   type ArtifactRequest,
   createArtifact,
   deleteArtifact,
@@ -25,21 +25,18 @@ const ARTIFACTS = {
 };
 
 /**
- * The meeting's Artifacts, with each status change pushed `live`, and its Trash. Listed again
- * after a source change or live socket subscription, so nothing pushed while it was down is missed.
+ * The meeting's Artifacts, with each status change pushed live, and its Trash. Listed again as
+ * the feed says they, or what they draw on, may have changed.
  */
-export function useArtifacts(
-  meetingId: string,
-  live: Record<string, Artifact>,
-  sourceRevision: number,
-  report: ReportRead,
-) {
+export function useArtifacts(meetingId: string, report: ReportRead) {
+  const live = useFeed((feed) => feed.artifacts);
+  const changes = useFeed((feed) => feed.changes.artifacts);
   /** Moved to the Trash or purged here: a copy pushed before that mustn't bring it back. */
   const [trashedHere, setTrashedHere] = useState<ReadonlySet<string>>(new Set());
   const { items, change, trash, remove, restore, purge } = useTrashableList(
     meetingId,
     ARTIFACTS,
-    sourceRevision,
+    changes,
     report,
     (id, gone) =>
       setTrashedHere((current) => {

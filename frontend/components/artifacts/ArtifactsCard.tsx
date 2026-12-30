@@ -37,10 +37,6 @@ export type ArtifactsSummary = { count: number; writing: boolean };
 
 type Props = {
   meetingId: string;
-  /** Artifacts pushed over the live websocket, by id (`useLiveTranscript`). */
-  live: Record<string, Artifact>;
-  /** Refresh on subscription and whenever a cited Material may have changed. */
-  sourceRevision: number;
   report: ReportRead;
   onSummary?: (summary: ArtifactsSummary) => void;
 };
@@ -51,11 +47,9 @@ type Props = {
  * list, one row each with its status and Download, opening to its Versions and Revise; New opens
  * the Create Artifact form in a dialog, so the list stays short however many there are.
  */
-export function ArtifactsCard({ meetingId, live, sourceRevision, report, onSummary }: Props) {
+export function ArtifactsCard({ meetingId, report, onSummary }: Props) {
   const { artifacts, trash, create, revise, remove, restore, purge } = useArtifacts(
     meetingId,
-    live,
-    sourceRevision,
     report,
   );
   const deckThemes = useDeckThemes();

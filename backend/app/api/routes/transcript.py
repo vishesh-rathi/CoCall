@@ -20,7 +20,7 @@ from pydantic import BaseModel
 
 from app.accounts import User
 from app.api.deps import (
-    PanelChange,
+    PanelEvent,
     Services,
     ServicesDep,
     ViewerRefusedError,
@@ -30,9 +30,10 @@ from app.api.deps import (
 )
 from app.api.routes.artifacts import ArtifactView
 from app.api.routes.verdicts import VerdictView
-from app.transcript.live import SubscriberFellBehindError
+from app.artifacts import Artifact
+from app.transcript.live import Change, SubscriberFellBehindError
 from app.transcript.model import Script, Transcript, Utterance, UtteranceId
-from app.verifier import SHOWN
+from app.verifier import SHOWN, Verdict
 from app.voice import VoiceState
 
 
@@ -101,7 +102,7 @@ class _ArtifactMessage(BaseModel):
 
 
 class _PanelChanged(BaseModel):
-    type: PanelChange
+    type: Change
 
 
 class _Ping(BaseModel):
@@ -140,31 +141,13 @@ async def live_transcript(websocket: WebSocket, meeting_id: UUID) -> None:
         return
     await websocket.accept()
     services = get_services(websocket)
-    async with (
-        services.live.subscribe(meeting.id) as utterances,
-        services.live_verdicts.subscribe(meeting.id) as verdicts,
-        services.voice.subscribe(meeting.id) as voice_states,
-        services.live_artifacts.subscribe(meeting.id) as artifacts,
-        services.panel_changes.subscribe(meeting.id) as changes,
-    ):
+    async with services.feed.subscribe(meeting.id) as events:
         await websocket.send_json({"type": "subscribed"})
         if meeting.voice:
             await _send(websocket, _VoiceMessage(state=services.voice.state(meeting.id)))
-        feeds: list[AsyncIterator[_LiveMessage]] = [
-            (_UtteranceMessage(utterance=UtteranceView.of(u)) async for u in utterances),
-            (
-                _VerdictMessage(verdict=VerdictView.of(v))
-                async for v in verdicts
-                if v.outcome in SHOWN
-            ),
-            (_VoiceMessage(state=state) async for state in voice_states),
-            (_ArtifactMessage(artifact=ArtifactView.of(a)) async for a in artifacts),
-            (_PanelChanged(type=change) async for change in changes),
-            _pings(),
-        ]
         async with anyio.create_task_group() as connection:
             done = connection.cancel_scope
-            for messages in feeds:
+            for messages in (_messages(events), _pings()):
                 connection.start_soon(_send_live, websocket, messages, done)
             connection.start_soon(_close_once_hidden, websocket, services, viewer, meeting.id, done)
             await _until_frontend_leaves(websocket)
@@ -183,6 +166,28 @@ async def _close_once_hidden(
     done.cancel()
     with anyio.CancelScope(shield=True):
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+
+
+async def _messages(events: AsyncIterator[PanelEvent]) -> AsyncIterator[_LiveMessage]:
+    async for event in events:
+        if message := _message(event):
+            yield message
+
+
+def _message(event: PanelEvent) -> _LiveMessage | None:
+    """How the Panel is told; None for a Verdict it doesn't show."""
+    match event:
+        case Utterance():
+            return _UtteranceMessage(utterance=UtteranceView.of(event))
+        case Verdict():
+            shown = event.outcome in SHOWN
+            return _VerdictMessage(verdict=VerdictView.of(event)) if shown else None
+        case VoiceState():
+            return _VoiceMessage(state=event)
+        case Artifact():
+            return _ArtifactMessage(artifact=ArtifactView.of(event))
+        case Change():
+            return _PanelChanged(type=event)
 
 
 async def _pings() -> AsyncIterator[_LiveMessage]:

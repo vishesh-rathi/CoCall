@@ -18,6 +18,7 @@ from app.meetings import (
     Meetings,
     MeetingStatus,
 )
+from app.transcript.live import Change, Live
 from app.transcript.model import MeetingId
 from tests.conftest import create_meeting
 from tests.fakes.accounts import accounts
@@ -50,9 +51,13 @@ async def test_a_meeting_whose_agent_couldnt_be_recorded_is_failed_and_the_agent
         ingest_url_for=lambda token: f"wss://x/{token}",
         voice_page_url_for=lambda token: f"https://x/voice/{token}",
         contents=MeetingMaterials(
-            MaterialRepository(session_factory), FakeKnowledgeBase(), NO_KEYTERMS
+            MaterialRepository(session_factory),
+            FakeKnowledgeBase(),
+            NO_KEYTERMS,
+            feed=Live[Change](),
         ),
         lifetimes=MeetingLifetimes(),
+        feed=Live[Change](),
         account_of=accounts(session_factory).get,
         join_limits=JoinLimits(per_hour=10, active=2),
     )

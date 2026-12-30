@@ -4,7 +4,8 @@ import { MicIcon, MicOffIcon } from "lucide-react";
 
 import { AiNote } from "@/components/common/AiNote";
 import { MuteCard } from "@/components/panel/MuteCard";
-import { muteVoice, type VoiceState } from "@/lib/api";
+import { useFeed, useMeetingFeed } from "@/hooks/useMeetingFeed";
+import type { VoiceState } from "@/lib/api";
 
 const SHOWN: Record<VoiceState, { label: string; detail: string; dot: string }> = {
   idle: {
@@ -37,26 +38,13 @@ const SHOWN: Record<VoiceState, { label: string; detail: string; dot: string }> 
 
 /**
  * The Agent's voice in the call, live (ticket 36): what it is doing, and a Mute button for the
- * Owner and Delegates. Muting stops it at once.
+ * Owner and Delegates. Muting stops it at once. Nothing until the feed says what it is doing.
  */
-export function VoiceCard({
-  meetingId,
-  state,
-  onChange,
-  revision,
-}: {
-  meetingId: string;
-  state: VoiceState;
-  revision: React.RefObject<number>;
-  onChange: (state: VoiceState) => void;
-}) {
+export function VoiceCard() {
+  const { muteVoice } = useMeetingFeed();
+  const state = useFeed((feed) => feed.voice);
+  if (state === null) return null;
   const muted = state === "muted";
-
-  async function toggle() {
-    const before = revision.current;
-    const reply = await muteVoice(meetingId, !muted);
-    if (revision.current === before) onChange(reply.state);
-  }
 
   return (
     <MuteCard
@@ -67,7 +55,7 @@ export function VoiceCard({
       icon={MicIcon}
       mutedIcon={MicOffIcon}
       {...SHOWN[state]}
-      onToggle={toggle}
+      onToggle={() => muteVoice(!muted)}
     >
       <AiNote>
         Spoken answers are AI-generated and can be wrong. CoCall reminds the call of this after its

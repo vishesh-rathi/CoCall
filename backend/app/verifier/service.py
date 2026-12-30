@@ -30,7 +30,7 @@ from app.core.meeting_lookups import MeetingFlag, PrivateNames, WebShare
 from app.llm import Model
 from app.materials import Audience, MaterialId, MeetingMaterials, Passage
 from app.meetings.model import MeetingPhase
-from app.transcript.live import Live
+from app.transcript.live import Publisher
 from app.transcript.model import MeetingId, Utterance
 from app.transcript.repository import TranscriptRepository
 from app.verifier.evidence import MIN_QUOTE_CHARS
@@ -146,7 +146,7 @@ class Verifier:
         transcripts: TranscriptRepository,
         materials: MeetingMaterials,
         verdicts: VerdictRepository,
-        live: Live[Verdict],
+        feed: Publisher[Verdict],
         web: WebSearch,
         web_checks_on: MeetingFlag,
         phase_of: PhaseOf = _always_active,
@@ -164,7 +164,7 @@ class Verifier:
         self._transcripts = transcripts
         self._materials = materials
         self._verdicts = verdicts
-        self._live = live
+        self._feed = feed
         self._web = web
         self._web_checks_on = web_checks_on
         self._phase_of = phase_of
@@ -522,7 +522,7 @@ class Verifier:
             return None
 
     def _published(self, verdict: Verdict) -> Verdict:
-        self._live.publish(verdict.meeting_id, verdict)
+        self._feed.publish(verdict.meeting_id, verdict)
         return verdict
 
 

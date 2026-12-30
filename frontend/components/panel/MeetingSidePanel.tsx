@@ -12,7 +12,7 @@ import { VoiceCard } from "@/components/panel/VoiceCard";
 import { Spinner } from "@/components/ui/spinner";
 import { CorrectionsCard } from "@/components/verdicts/CorrectionsCard";
 import type { useCorrectionAlerts } from "@/hooks/useCorrectionAlerts";
-import type { useLiveTranscript } from "@/hooks/useLiveTranscript";
+import { useFeed } from "@/hooks/useMeetingFeed";
 import type { Meeting, Verdict } from "@/lib/api";
 import { isActive } from "@/lib/meeting";
 import type { ReportRead } from "@/lib/reading";
@@ -21,7 +21,6 @@ type OverviewProps = {
   meeting: Meeting;
   /** Takes the meeting as a change made here left it. */
   onChanged: (meeting: Meeting) => void;
-  live: ReturnType<typeof useLiveTranscript>;
   report: ReportRead;
 };
 
@@ -35,7 +34,8 @@ const NO_ARTIFACTS: ArtifactsSummary = { count: 0, writing: false };
 
 /** The tabs beside the Transcript, each badged with what's waiting in it. */
 export function MeetingSidePanel({ corrections, alerts, className, ...overview }: Props) {
-  const { meeting, live, report } = overview;
+  const { meeting, report } = overview;
+  const utterances = useFeed((feed) => feed.utterances);
   const [tab, setTab] = useState("overview");
   const [artifactsSummary, setArtifactsSummary] = useState<ArtifactsSummary>(NO_ARTIFACTS);
   const [materialProblem, setMaterialProblem] = useState(false);
@@ -57,13 +57,7 @@ export function MeetingSidePanel({ corrections, alerts, className, ...overview }
             )
           ),
           content: (
-            <ArtifactsCard
-              meetingId={meeting.id}
-              live={live.artifacts}
-              sourceRevision={live.artifactRevision}
-              report={report}
-              onSummary={setArtifactsSummary}
-            />
+            <ArtifactsCard meetingId={meeting.id} report={report} onSummary={setArtifactsSummary} />
           ),
         },
         {
@@ -79,8 +73,6 @@ export function MeetingSidePanel({ corrections, alerts, className, ...overview }
               meetingId={meeting.id}
               report={report}
               onProblem={setMaterialProblem}
-              onSourcesChanged={live.onSourcesChanged}
-              materialChanges={live.sourceRevision}
             />
           ),
         },
@@ -96,7 +88,7 @@ export function MeetingSidePanel({ corrections, alerts, className, ...overview }
           content: (
             <CorrectionsCard
               corrections={corrections}
-              utterances={live.utterances}
+              utterances={utterances}
               unread={alerts.unread}
               onOpen={alerts.open}
               onMarkAllRead={alerts.markAllRead}
@@ -114,25 +106,17 @@ export function MeetingSidePanel({ corrections, alerts, className, ...overview }
 }
 
 /** The voice and chat while the meeting is on, then what's known about it. */
-function Overview({ meeting, onChanged, live, report }: OverviewProps) {
+function Overview({ meeting, onChanged, report }: OverviewProps) {
+  const utterances = useFeed((feed) => feed.utterances);
   const active = isActive(meeting.status);
   return (
     <>
-      {meeting.voice && live.voice !== null && active && (
-        <VoiceCard
-          meetingId={meeting.id}
-          state={live.voice}
-          onChange={live.setVoice}
-          revision={live.voiceRevision}
-        />
-      )}
-      {active && (
-        <ChatAnswersCard revision={live.chatRevision} meetingId={meeting.id} report={report} />
-      )}
-      <DetailsCard meeting={meeting} utterances={live.utterances} />
+      {meeting.voice && active && <VoiceCard />}
+      {active && <ChatAnswersCard meetingId={meeting.id} report={report} />}
+      <DetailsCard meeting={meeting} utterances={utterances} />
       <TalkTimeCard
         meetingId={meeting.id}
-        utterances={live.utterances}
+        utterances={utterances}
         ownersSide={meeting.owners_side}
         onChanged={onChanged}
       />

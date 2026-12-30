@@ -24,7 +24,7 @@ from app.artifacts import (
 from app.artifacts.service import TOOK_TOO_LONG, ArtifactLimits
 from app.core.db import SessionFactory
 from app.meetings import MeetingRepository
-from app.transcript.live import Live
+from app.transcript.live import Change, Live
 from tests.artifacts.fakes import FakeArtifactFiles, FakeWriter
 from tests.conftest import create_meeting
 from tests.fakes.accounts import signed_in
@@ -234,7 +234,7 @@ async def test_lost_ready_acknowledgement_never_strands_or_downgrades_a_version(
 
     repository = Uncertain(session_factory)
     meeting = await create_meeting(session_factory)
-    live = Live[Artifact]()
+    live = Live[Artifact | Change]()
     async with live.subscribe(meeting.id) as pushed:
         async with anyio.create_task_group() as background:
             service = Artifacts(

@@ -34,7 +34,7 @@ from app.core.audit import retained_since
 from app.core.background import in_background
 from app.core.locks import meeting_files
 from app.core.rate_limit import RateLimitedError, RateLimiter
-from app.transcript.live import Live
+from app.transcript.live import Change, Publisher
 from app.transcript.model import MeetingId
 
 log = logging.getLogger(__name__)
@@ -102,7 +102,7 @@ class Artifacts:
         repository: ArtifactRepository,
         writer: ArtifactWriter,
         files: ArtifactFiles,
-        live: Live[Artifact],
+        feed: Publisher[Artifact | Change],
         background: anyio.abc.TaskGroup,
         *,
         per_hour: int,
@@ -114,7 +114,7 @@ class Artifacts:
         self._present_materials = present_materials
         self._writer = writer
         self._files = files
-        self._live = live
+        self._feed = feed
         self._background = background
         self._per_person = RateLimiter(per_hour, _HOUR_S)
         self._outlines = RateLimiter(limits.outlines_per_hour, _HOUR_S)
@@ -213,7 +213,7 @@ class Artifacts:
     async def _start(self, artifact: Artifact) -> Artifact:
         try:
             marked = await self._mark(artifact)
-            self._live.publish(artifact.meeting_id, marked)
+            self._feed.publish(artifact.meeting_id, marked)
             return marked
         finally:
             # The queue entry is committed even if the requester disconnects.
@@ -246,8 +246,9 @@ class Artifacts:
                 raise ArtifactInProgressError(meeting_id)
             if permanently:
                 await self._purge(artifact, by=by)
-                return
-            await self._repository.mark_deleted(artifact_id, by=by)
+            else:
+                await self._repository.mark_deleted(artifact_id, by=by)
+        self._feed.publish(meeting_id, Change.ARTIFACTS)
 
     async def trashed(self, meeting_id: MeetingId) -> Sequence[Artifact]:
         """What can still be restored, most recently deleted first."""
@@ -261,6 +262,7 @@ class Artifacts:
             )
         if restored is None:
             raise ArtifactNotFoundError(artifact_id)
+        self._feed.publish(meeting_id, Change.ARTIFACTS)
         return await self._mark(restored)
 
     async def purge_expired(self) -> None:
@@ -361,7 +363,7 @@ class Artifacts:
         try:
             current = await self._repository.get(artifact.meeting_id, artifact.id)
             if current is not None:
-                self._live.publish(artifact.meeting_id, await self._mark(current))
+                self._feed.publish(artifact.meeting_id, await self._mark(current))
         except Exception:
             # A failed status notification must not strand the Version in Writing.
             log.exception("Couldn't publish Artifact %s", artifact.id)

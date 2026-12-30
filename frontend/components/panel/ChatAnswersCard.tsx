@@ -4,6 +4,7 @@ import { MessageSquareIcon, MessageSquareOffIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { MuteCard } from "@/components/panel/MuteCard";
+import { useFeed } from "@/hooks/useMeetingFeed";
 import { getChatAnswers, muteChatAnswers } from "@/lib/api";
 import { keepReading, type ReportRead } from "@/lib/reading";
 
@@ -11,15 +12,8 @@ import { keepReading, type ReportRead } from "@/lib/reading";
  * CoCall's answers in meeting chat, live (security review F5): whether it answers `@CoCall`,
  * and a Mute button for the Owner and Delegates, for when someone in the call misuses it.
  */
-export function ChatAnswersCard({
-  meetingId,
-  revision,
-  report,
-}: {
-  meetingId: string;
-  revision?: number;
-  report: ReportRead;
-}) {
+export function ChatAnswersCard({ meetingId, report }: { meetingId: string; report: ReportRead }) {
+  const changes = useFeed((feed) => feed.changes.chat);
   const [muted, setMuted] = useState<boolean | null>(null);
 
   const reads = useRef(0);
@@ -36,7 +30,7 @@ export function ChatAnswersCard({
       // The card goes when the call ends; its failure mustn't stay behind on the page.
       report("chat-answers", null);
     };
-  }, [meetingId, report, revision]);
+  }, [meetingId, report, changes]);
 
   async function toggle() {
     const before = reads.current;

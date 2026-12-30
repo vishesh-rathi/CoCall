@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
 import { AskChat } from "@/components/ask/AskChat";
+import { aFeed, onPage } from "@/test/meeting-feed";
 import { fakeBackend } from "@/test/fake-backend";
 import { clerk } from "@/test/fake-clerk";
 import { router } from "@/test/fake-router";
@@ -38,7 +39,7 @@ function answeringEcho() {
 }
 
 function renderChat() {
-  render(<AskChat meetingId={ID} />);
+  render(onPage(<AskChat meetingId={ID} />));
   return userEvent.setup();
 }
 
@@ -61,10 +62,11 @@ describe("AskChat", () => {
       [`GET ${PATH}`]: () =>
         ++reads === 1 ? asked : { status: 503, body: { detail: "Restarting." } },
     });
-    const { rerender } = render(<AskChat meetingId={ID} materialChanges={0} />);
+    const feed = aFeed();
+    render(onPage(<AskChat meetingId={ID} />, feed));
     await screen.findByText("₹1,200.");
 
-    rerender(<AskChat meetingId={ID} materialChanges={1} />);
+    feed.outdate("materials");
 
     expect(await screen.findByText(/Restarting\./)).toBeInTheDocument();
     expect(screen.getByText("₹1,200.")).toBeInTheDocument();
@@ -243,14 +245,15 @@ describe("AskChat", () => {
       [`POST ${PATH}`]: { status: 502, body: { detail: "Try again." } },
     });
     const user = userEvent.setup();
-    const { rerender } = render(<AskChat meetingId={ID} />);
+    const feed = aFeed();
+    render(onPage(<AskChat meetingId={ID} />, feed));
     await screen.findByRole("button", { name: /pricing.pdf/i });
     await user.type(composer(), "Discount?{Enter}");
     await screen.findByRole("alert");
     await user.type(composer(), "Draft");
 
     citations = [];
-    rerender(<AskChat meetingId={ID} materialChanges={1} />);
+    feed.outdate("materials");
 
     await waitFor(() => expect(screen.queryByRole("button", { name: /pricing.pdf/i })).toBeNull());
     expect(questionsShown()).toEqual(["Price?", "Discount?"]);
@@ -434,14 +437,15 @@ it("blocks retry while another question is pending and keeps a newer server cita
     },
   });
   const user = userEvent.setup();
-  const { rerender } = render(<AskChat meetingId={ID} />);
+  const feed = aFeed();
+  render(onPage(<AskChat meetingId={ID} />, feed));
   await screen.findByText(/ask anything about this call/i);
   await user.type(composer(), "First?{Enter}");
   const retry = await screen.findByRole("button", { name: /retry/i });
   await user.type(composer(), "Second?{Enter}");
   await screen.findByText(/thinking/i);
   expect(retry).toBeDisabled();
-  rerender(<AskChat meetingId={ID} materialChanges={1} />);
+  feed.outdate("materials");
   await waitFor(() => expect(reads).toBe(2));
   finish();
   await screen.findByText("Latest answer.");
@@ -456,10 +460,11 @@ it("replaces cleared history and shows turns saved in another Panel after reconn
   const recent = turn("After?", "New answer.");
   let server = kept(old);
   fakeBackend({ [`GET ${PATH}`]: () => server });
-  const { rerender } = render(<AskChat meetingId={ID} />);
+  const feed = aFeed();
+  render(onPage(<AskChat meetingId={ID} />, feed));
   await screen.findByText("Old answer.");
   server = kept(recent);
-  rerender(<AskChat meetingId={ID} materialChanges={1} />);
+  feed.outdate("materials");
   await screen.findByText("New answer.");
   expect(questionsShown()).toEqual(["After?"]);
 });
@@ -484,7 +489,7 @@ describe("leaving before the answer is ready", () => {
       [`GET ${PATH}`]: kept(),
       [`POST ${PATH}`]: () => new Promise((resolve) => (finish = () => resolve(reply()))),
     });
-    const { unmount } = render(<AskChat meetingId={ID} />);
+    const { unmount } = render(onPage(<AskChat meetingId={ID} />));
     const user = userEvent.setup();
     await screen.findByText(/ask anything about this call/i);
     await user.type(composer(), "Price?{Enter}");
@@ -495,7 +500,7 @@ describe("leaving before the answer is ready", () => {
 
   it("shows the question again on coming back, then its answer, once", async () => {
     const finish = await askAndLeave(() => ({ status: 200, body: turn("Price?", "₹1,200.") }));
-    const { unmount } = render(<AskChat meetingId={ID} />);
+    const { unmount } = render(onPage(<AskChat meetingId={ID} />));
     expect(await screen.findByText(/thinking/i)).toBeInTheDocument();
     expect(questionsShown()).toEqual(["Price?"]);
 
