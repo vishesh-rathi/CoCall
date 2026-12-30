@@ -55,13 +55,17 @@ async def trashed_days_ago(session_factory: SessionFactory, artifact_id: UUID, d
         )
 
 
-async def purge(session_factory: SessionFactory, files: FakeArtifactFiles) -> None:
+async def purge(
+    session_factory: SessionFactory,
+    files: FakeArtifactFiles,
+    live: Live[Artifact | Change] | None = None,
+) -> None:
     async with anyio.create_task_group() as background:
         await Artifacts(
             ArtifactRepository(session_factory),
             FakeWriter(),
             files,
-            Live(),
+            live or Live(),
             background,
             per_hour=5,
         ).purge_expired()
@@ -89,6 +93,20 @@ async def test_an_artifact_trashed_over_seven_days_ago_is_purged_with_an_audit_r
             )
         ).all()
     assert [tuple(r) for r in records] == [("artifact", "asha@example.com")]
+
+
+async def test_panels_are_told_when_an_artifact_is_purged_by_itself(
+    session_factory: SessionFactory,
+) -> None:
+    files = FakeArtifactFiles()
+    artifact = await ready(session_factory, files)
+    await trashed_days_ago(session_factory, artifact.id, 8)
+    live = Live[Artifact | Change]()
+
+    async with live.subscribe(artifact.meeting_id) as pushed:
+        await purge(session_factory, files, live)
+        with anyio.fail_after(1):
+            assert await anext(pushed) is Change.ARTIFACTS
 
 
 async def test_an_artifact_past_its_seven_days_can_no_longer_be_restored(

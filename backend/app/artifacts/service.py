@@ -248,7 +248,7 @@ class Artifacts:
                 await self._purge(artifact, by=by)
             else:
                 await self._repository.mark_deleted(artifact_id, by=by)
-        self._feed.publish(meeting_id, Change.ARTIFACTS)
+                self._feed.publish(meeting_id, Change.ARTIFACTS)
 
     async def trashed(self, meeting_id: MeetingId) -> Sequence[Artifact]:
         """What can still be restored, most recently deleted first."""
@@ -290,6 +290,7 @@ class Artifacts:
         # Files first, so a failure leaves the rows to purge again next round.
         await self._files.erase(artifact.id, [v.number for v in artifact.versions])
         await self._repository.remove(artifact.id, by=by)
+        self._feed.publish(artifact.meeting_id, Change.ARTIFACTS)
 
     # Drawing on removed Materials (ADR 0019).
 
