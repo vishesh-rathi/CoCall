@@ -1,4 +1,4 @@
-from uuid import uuid4
+from uuid import UUID
 
 import pytest
 import respx
@@ -143,7 +143,7 @@ def test_when_recall_refuses_the_meeting_is_recorded_as_failed(client: TestClien
 
 @pytest.mark.parametrize(
     ("method", "path"),
-    [("GET", "/api/meetings"), ("POST", "/api/meetings"), ("GET", f"/api/meetings/{uuid4()}")],
+    [("GET", "/api/meetings"), ("POST", "/api/meetings"), ("GET", f"/api/meetings/{UUID(int=1)}")],
 )
 def test_meetings_need_a_signed_in_user(client: TestClient, method: str, path: str) -> None:
     response = client.request(method, path, json={"url": MEET})

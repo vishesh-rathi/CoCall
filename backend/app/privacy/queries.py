@@ -3,9 +3,10 @@ query passes, from an answer's lookup or from the Verifier's web Finding (ADR 00
 
 import re
 from collections.abc import Iterable
-from datetime import date
+from datetime import datetime
 
 from app.core.figures import amounts, figures
+from app.core.ist import IST
 from app.privacy.policy import Destination
 from app.privacy.redaction import may_go
 
@@ -68,7 +69,7 @@ def private_safe_query(
 
 def _years(query: str) -> set[str]:
     """The recent years `query` names, none that is an amount in it ("₹2026", "2026 lakh")."""
-    this_year = date.today().year
+    this_year = datetime.now(IST).year
     recent = {str(year) for year in range(this_year - _YEARS_BACK, this_year + _YEARS_AHEAD + 1)}
     found = list(amounts(query))
     counted = {a.number for a in found if a.money or a.scale or a.percent}

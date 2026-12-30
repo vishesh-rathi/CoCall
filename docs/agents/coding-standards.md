@@ -19,7 +19,7 @@ Strategic, not tactical: every change should leave the design simpler to extend.
 ## Code
 
 - Idiomatic, typed Python 3.13. Pyright strict and ruff must pass with no blanket ignores.
-- Small functions with one level of abstraction each. Prefer early returns to nesting.
+- Small functions with one level of abstraction each. Prefer early returns to nesting. Lint caps cyclomatic complexity: when a function hits the cap, split out a part that has a name of its own, not an arbitrary half.
 - Names do the explaining. Write a comment only for a *why* the code can't express, such as an external constraint or a non-obvious trade-off. Keep it to one or two precise lines. No comments that restate the code, no commented-out code, and no TODOs without a ticket reference.
 - Async all the way down in I/O paths. Never block the event loop.
 - Configuration comes from `app.core.config.Settings` only, and stays a small fixed set. A new setting must be something an operator really varies per deployment; anything else is a named constant in the module that owns it. No `os.environ` reads elsewhere, and no keys in code.
@@ -27,6 +27,7 @@ Strategic, not tactical: every change should leave the design simpler to extend.
 - Errors: fail loudly at the boundaries with specific exceptions. Never swallow exceptions silently.
 - Logging: `log = logging.getLogger(__name__)` per module; never configure handlers outside `app.core.logs` (see `architecture.md`, Logging).
 - Imports are absolute from the package root (`from app.meetings import Meetings`), never relative.
+- A frozen tuning dataclass used as a default (`*Timing`, `*Limits`) gets a module-level constant beside it (`DEFAULT_ANSWER_TIMING = AnswerTiming()`), used as the default, rather than a call in the signature.
 
 ## Migrations
 
@@ -41,6 +42,13 @@ Written by hand in `backend/migrations/versions/`, never with `--autogenerate`: 
 
 ## Checks before a commit
 
-Run `./check.sh` from the repository root: format, lint, types, import contracts and tests, backend and frontend (`backend`/`frontend`/`--fast` to narrow). It is the one list of checks; add a new check there, not here.
+Run `./check.sh` from the repository root: format, lint and complexity, types, import contracts and tests, backend and frontend at once (`backend`/`frontend`/`--fast` to narrow). It is the one list of checks; add a new check there, not here.
 
-A frozen tuning dataclass used as a default (`*Timing`, `*Limits`) gets a module-level constant beside it (`DEFAULT_ANSWER_TIMING = AnswerTiming()`), used as the default, rather than a call in the signature.
+## Review
+
+Bugs that types, lint and passing tests let through here before. Look for each when the change touches its area:
+
+- **A vendor's bad answer.** A client turns an unreadable 200 body into its own port's error, like any other failure, and never quotes the body in a log.
+- **A read in a React hook.** It drops an answer that a newer request has overtaken, shows a failure instead of loading for ever, and recovers when the next read works.
+- **Time in live audio.** Durations come from timestamps, never from counting frames: packets arrive late, in bursts or not at all.
+- **Work that outlives its request.** Something owns the task, sees its failure, and ends it with the meeting or the process.
