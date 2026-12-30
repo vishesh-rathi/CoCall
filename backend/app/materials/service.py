@@ -51,6 +51,7 @@ from app.materials.reading import read_part_texts_safely, read_safely
 from app.materials.repository import MaterialNotFoundError, MaterialRepository, citation_writes
 from app.materials.safety import DEFAULT_MATERIAL_LIMITS, MaterialLimits, clean_filename
 from app.privacy import POLICY, Check, Destination, Policy, may_go
+from app.transcript.live import Change, Publisher
 from app.transcript.model import MeetingId
 
 log = logging.getLogger(__name__)
@@ -97,16 +98,20 @@ class MeetingMaterials:
         knowledge_base: KnowledgeBase,
         fast_model: Model,
         *,
+        feed: Publisher[Change],
         limits: MaterialLimits = DEFAULT_MATERIAL_LIMITS,
         screen: InjectionScreen | None = None,
         policy: Policy = POLICY,
     ) -> None:
         """With `screen`, each Material's text is screened for instructions aimed at CoCall
         (`follow_screening`) before the meeting may draw on it; without, it counts as screened
-        with nothing flagged. What the screen's own failure means is the `policy`'s."""
+        with nothing flagged. What the screen's own failure means is the `policy`'s. `feed`
+        hears whenever what the meeting's Panels show of its Materials changed, indexing and
+        screening in the background included."""
         self._repository = repository
         self._knowledge_base = knowledge_base
         self._fast_model = fast_model
+        self._feed = feed
         self.limits = limits
         self._uploads = RateLimiter(limits.uploads_per_hour, _HOUR_S)
         self._purged_listeners: list[OnPurged] = []
@@ -174,9 +179,13 @@ class MeetingMaterials:
                 stored = await self._stored(material, content, parts)
             finally:
                 self._storing.discard(material_id)
-            if stored:
-                return material
-            return await self._repository.failed(material, COULDNT_STORE)
+            if not stored:
+                material = await self._repository.failed(material, COULDNT_STORE)
+        self._changed(meeting_id)
+        return material
+
+    def _changed(self, meeting_id: MeetingId) -> None:
+        self._feed.publish(meeting_id, Change.MATERIALS)
 
     async def _stored(self, material: Material, content: bytes, parts: Sequence[Part]) -> bool:
         """Whether its file and its documents reached the Knowledge Base."""
@@ -232,7 +241,10 @@ class MeetingMaterials:
             material = await self._repository.set_sharing(
                 meeting_id, material_id, sharing, afresh=resend
             )
-            return await self._reingest(material) if resend else material
+            if resend:
+                material = await self._reingest(material)
+        self._changed(meeting_id)
+        return material
 
     async def search(
         self,
@@ -395,6 +407,7 @@ class MeetingMaterials:
             flagged, passages = frozenset[int](), dict[int, tuple[str, ...]]()
         self._screen_failed_at.pop(material.id, None)
         await self._repository.record_screen(material.id, flagged, passages)
+        self._changed(material.meeting_id)
         if flagged or passages:
             log.warning(
                 "Material %s has %d documents, and passages in %d more, that read as "
@@ -480,16 +493,25 @@ class MeetingMaterials:
         if failed is not None:
             # AWS's reason is for us, not the uploader.
             log.warning("Material %s failed indexing: %s", material.id, failed.reason)
-            await self._repository.finish_indexing(material, IndexState.FAILED, COULDNT_INDEX)
+            await self._finish(material, IndexState.FAILED, COULDNT_INDEX)
             return False
         if len(states) == len(material.locations) and all(
             s.state is DocumentState.INDEXED for s in states
         ):
-            return await self._repository.finish_indexing(material, IndexState.READY)
+            return await self._finish(material, IndexState.READY)
         if time.monotonic() - since >= self.limits.indexing_deadline_s:
             log.warning("Material %s wasn't indexed in time; reporting it as failed", material.id)
-            await self._repository.finish_indexing(material, IndexState.FAILED, COULDNT_INDEX)
+            await self._finish(material, IndexState.FAILED, COULDNT_INDEX)
         return False
+
+    async def _finish(
+        self, material: Material, state: IndexState, failure: str | None = None
+    ) -> bool:
+        """Whether it was still Indexing, so this ended it."""
+        finished = await self._repository.finish_indexing(material, state, failure)
+        if finished:
+            self._changed(material.meeting_id)
+        return finished
 
     async def keyterms(self, meeting_id: MeetingId) -> list[str]:
         """At most `MAX_KEYTERMS` for the meeting: the Agent's name first, then taken from each
@@ -518,6 +540,7 @@ class MeetingMaterials:
             # Our own records keep it out of every answer, whatever the Knowledge Base does next.
             async with citation_writes.for_key(meeting_id):
                 material = await self._repository.mark_deleted(material, by=by)
+            self._changed(meeting_id)
             await self._withdraw_or_owe(material)
 
     async def trashed(self, meeting_id: MeetingId) -> list[Material]:
@@ -533,7 +556,9 @@ class MeetingMaterials:
             restored = await self._repository.restore(
                 meeting_id, material_id, trashed_since=retained_since()
             )
-            return await self._reingest(restored)
+            restored = await self._reingest(restored)
+        self._changed(meeting_id)
+        return restored
 
     async def withdraw_meeting(self, meeting_id: MeetingId) -> None:
         """A deleted meeting's Materials out of the Knowledge Base; rows stay for a restore. One
@@ -601,6 +626,7 @@ class MeetingMaterials:
             for listener in self._purged_listeners:
                 await listener(material.id)
             await self._repository.remove(material.id, by=by)
+        self._changed(material.meeting_id)
 
     async def _reingest(self, material: Material) -> Material:
         """Its stored documents ingested again, with its current attributes."""

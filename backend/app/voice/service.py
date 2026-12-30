@@ -6,8 +6,6 @@ interruptions, mute) and the page (`VoicePages`: the Output Media page's socket)
 answered in `background`, so the speech pipeline never waits for an answer.
 """
 
-from collections.abc import AsyncIterator
-from contextlib import AbstractAsyncContextManager
 from functools import partial
 
 import anyio.abc
@@ -17,7 +15,7 @@ from app.core.lifetimes import MeetingLifetimes
 from app.core.meeting_lookups import MeetingFlag
 from app.core.rate_limit import RateLimiter
 from app.speech.model import SpeechListener
-from app.transcript.live import Live
+from app.transcript.live import Publisher
 from app.transcript.model import MeetingId
 from app.voice.answering import (
     DEFAULT_ANSWER_TIMING,
@@ -57,6 +55,7 @@ class Voice:
         per_sender: RateLimiter,
         notices: RateLimiter | None = None,
         speaks_to_agent: SpeaksToAgent | None = None,
+        feed: Publisher[VoiceState],
         background: anyio.abc.TaskGroup,
         lifetimes: MeetingLifetimes,
         listening_timing: VoiceTiming = DEFAULT_VOICE_TIMING,
@@ -65,12 +64,12 @@ class Voice:
         """`per_meeting`, `per_sender` and `notices` (how often a meeting is told it is over them)
         are shared with chat Invocations, so the limits count both; `speaks_to_agent` judges
         whether a name with no pause after it calls the Agent (without it, none does); `record`
-        stores the Agent's answers as heard (`ingest.Recorder.accept`). What each meeting keeps
+        stores the Agent's answers as heard (`ingest.Recorder.accept`); `feed` gets each state
+        the tile shows. What each meeting keeps
         (floor, tile, voice mute, warm voices) goes once `lifetimes` says it is over."""
         self._get_ready = partial(in_background, background, answers.get_ready)
-        self._states = Live[VoiceState]()
         self._pages = VoicePages(
-            on_report=self._page_reported, on_state=self._states.publish, lifetimes=lifetimes
+            on_report=self._page_reported, on_state=feed.publish, lifetimes=lifetimes
         )
         self._answers = VoiceAnswers(
             answers=answers,
@@ -119,12 +118,6 @@ class Voice:
     def state(self, meeting_id: MeetingId) -> VoiceState:
         """What the page's tile shows now."""
         return self._pages.state(meeting_id)
-
-    def subscribe(
-        self, meeting_id: MeetingId
-    ) -> AbstractAsyncContextManager[AsyncIterator[VoiceState]]:
-        """Each state the tile shows from now on."""
-        return self._states.subscribe(meeting_id)
 
     async def play_test_tone(self, meeting_id: MeetingId) -> bool:
         """Two seconds of a soft tone through the meeting's page; False if no page is there."""

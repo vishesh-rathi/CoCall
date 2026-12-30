@@ -4,6 +4,7 @@ import { useUser } from "@clerk/nextjs";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useApiErrors } from "@/hooks/useApiErrors";
+import { useFeed } from "@/hooks/useMeetingFeed";
 import { ApiError, type AskTurn, clearAsks, listAsks, messageOf, SignedOutError } from "@/lib/api";
 import { keepReading } from "@/lib/reading";
 import { markAskSeen, sendAsk, type SentAsk, unseenAsks } from "@/lib/sentAsks";
@@ -29,7 +30,9 @@ const waiting = ({ key, question }: SentAsk): ChatTurn => ({ key, question, stat
  * every earlier answer. A failed question stays on screen to retry; the backend keeps only
  * answered ones. A question left unanswered on an earlier visit comes back with how it went.
  */
-export function useAskConversation(meetingId: string, materialChanges = 0) {
+export function useAskConversation(meetingId: string) {
+  /** An answer kept may cite a Material since removed or restored. */
+  const materialChanges = useFeed((feed) => feed.changes.materials);
   const [turns, setTurns] = useState<ChatTurn[] | null>(null);
   const { error: loadError, setError: setLoadError, handleError, reportRead } = useApiErrors();
   const [loads, setLoads] = useState(0);

@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 
+import { useFeed, useMeetingFeed } from "@/hooks/useMeetingFeed";
 import { useTrashableList } from "@/hooks/useTrashableList";
 import type { ReportRead } from "@/lib/reading";
 import {
@@ -14,7 +15,7 @@ import {
   uploadMaterial,
 } from "@/lib/api";
 
-/** How often the Materials are re-read while any is Indexing. */
+/** How often the Materials are re-read while any is Indexing and nothing would tell us. */
 export const INDEXING_POLL_MS = 3000;
 
 const MATERIALS = {
@@ -25,26 +26,24 @@ const MATERIALS = {
   restore: restoreMaterial,
 };
 
-/** The meeting's Materials, re-read while any is Indexing, and its Trash. */
-export function useMaterials(
-  meetingId: string,
-  report: ReportRead,
-  onSourcesChanged?: () => void,
-  materialChanges = 0,
-) {
+/** The meeting's Materials, re-read as the feed says they changed, and its Trash. */
+export function useMaterials(meetingId: string, report: ReportRead) {
+  const { sourcesChanged } = useMeetingFeed();
+  const changes = useFeed((feed) => feed.changes.materials);
+  const connected = useFeed((feed) => feed.connected);
   const {
     items: materials,
     change,
     refresh,
     ...rest
-  } = useTrashableList(meetingId, MATERIALS, materialChanges, report, onSourcesChanged);
+  } = useTrashableList(meetingId, MATERIALS, changes, report, sourcesChanged);
   const indexing =
     materials?.some(
       (material) =>
         material.state === "indexing" || (material.state === "ready" && !material.screened),
     ) ?? false;
   useEffect(() => {
-    if (!indexing) return;
+    if (!indexing || connected) return;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
     async function poll() {
@@ -56,7 +55,7 @@ export function useMaterials(
       stopped = true;
       clearTimeout(timer);
     };
-  }, [indexing, refresh, materialChanges]);
+  }, [indexing, connected, refresh, changes]);
 
   async function upload(file: File) {
     const added = await uploadMaterial(meetingId, file);

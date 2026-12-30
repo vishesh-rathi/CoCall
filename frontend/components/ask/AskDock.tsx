@@ -14,7 +14,6 @@ export const DOCKED_INSET = "lg:pr-[26rem] 2xl:pr-[28rem]";
 
 type Props = {
   meetingId: string;
-  materialChanges?: number;
   open: boolean;
   docks: boolean;
   onOpen: () => void;
@@ -29,7 +28,7 @@ type Props = {
  * The chat stays mounted while closed, so a question still being answered keeps its answer; the
  * launcher shows it's working, then that an answer is waiting.
  */
-export function AskDock({ meetingId, materialChanges, open, docks, onOpen, onClose }: Props) {
+export function AskDock({ meetingId, open, docks, onOpen, onClose }: Props) {
   const [pending, setPending] = useState(false);
   const [answerWaiting, setAnswerWaiting] = useState(false);
   const wasPending = useRef(false);
@@ -67,7 +66,6 @@ export function AskDock({ meetingId, materialChanges, open, docks, onOpen, onClo
       >
         <AskChat
           meetingId={meetingId}
-          materialChanges={materialChanges}
           composerId={ASK_COMPOSER_ID}
           onClose={onClose}
           onPendingChange={setPending}

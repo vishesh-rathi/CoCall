@@ -51,26 +51,16 @@ const SHARING_OPTIONS: { value: Sharing; label: string; leading: ReactNode; hint
 
 type Props = {
   meetingId: string;
-  onSourcesChanged?: () => void;
-  materialChanges?: number;
   report: ReportRead;
   /** Told whether an upload or a Material failed, for a sign of it outside this card. */
   onProblem?: (problem: boolean) => void;
 };
 
 /** The Meeting Materials the Owner and Delegates upload, and whether each is Internal or Shareable. */
-export function MeetingMaterials({
-  meetingId,
-  report,
-  onProblem,
-  onSourcesChanged,
-  materialChanges,
-}: Props) {
+export function MeetingMaterials({ meetingId, report, onProblem }: Props) {
   const { materials, trash, upload, share, remove, restore, purge } = useMaterials(
     meetingId,
     report,
-    onSourcesChanged,
-    materialChanges,
   );
   const [uploading, setUploading] = useState(false);
   const { error, setError, attempt } = useApiErrors();

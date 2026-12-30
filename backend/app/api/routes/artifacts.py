@@ -381,7 +381,6 @@ async def delete_artifact(
         await services.artifacts.delete(
             meeting.id, artifact_id, by=user.email, permanently=permanently
         )
-    services.panel_changes.publish(meeting.id, "artifacts_changed")
 
 
 @router.post("/{meeting_id}/artifacts/{artifact_id}/restore")
@@ -390,7 +389,6 @@ async def restore_artifact(
 ) -> ArtifactView:
     with _refusals():
         artifact = await services.artifacts.restore(meeting.id, artifact_id)
-    services.panel_changes.publish(meeting.id, "artifacts_changed")
     return ArtifactView.of(artifact)
 
 

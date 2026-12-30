@@ -54,7 +54,7 @@ backend/
                  meeting chat (shared by meetings, recall and invocations)
     accounts/    User: whoever signs in; Owners and Delegates are Users
     transcript/  Utterance, Participant, Script, UtteranceSink; Transcript storage (repository);
-                 live per-meeting hub; the sink that adds each Utterance's code-mixed text
+                 `live`: the one feed per meeting of what its Panels hear of; the sink that adds each Utterance's code-mixed text
     speech/      AudioChunk → Utterance: speech detection (where Utterances end); `recognition` is
                  what it needs of a speech-to-text service, which `sarvam.stt` satisfies
     sarvam/      The only Sarvam adapter: realtime STT streams and their rate-paced pool (`stt`),
@@ -150,7 +150,7 @@ backend/
     artifacts/   Artifacts (ADR 0019, ADR 0021): `Artifacts` admits a request (one in progress per meeting,
                  `ARTIFACTS_PER_HOUR` per person), keeps it with its Versions (`ArtifactRepository`),
                  writes it in the background through its own `ArtifactWriter` and `ArtifactFiles`
-                 protocols, and publishes each status change on `Live[Artifact]`;
+                 protocols, and publishes each status change on the feed;
                  `sources.SourceGatherer` gathers what was ticked into a `Writing`, from which three
                  peer drafters ask the Artifact model: `document_drafting.DocumentDrafter` for
                  `blocks.Block`s, `sheet_drafting.SheetDrafter` for a Spreadsheet (the requester's
@@ -195,9 +195,9 @@ frontend/        Next.js frontend (Tailwind v4, shadcn/ui on Radix); no src/ fol
                  transcript/, verdicts/ (Corrections and Citations), ask/, materials/,
                  artifacts/ (the Artifacts tab: list, New dialog, Revise), auth/;
                  ui/ is shadcn/ui, generated, not hand-edited
-  hooks/         Client-side React hooks (`use*`): data loading, live Transcript, API errors
+  hooks/         Client-side React hooks (`use*`): data loading, the live feed's parts, API errors
   lib/           Plain modules with no React: the API client (lib/api/, one module per resource
-                 behind index.ts) and its schemas, pure helpers
+                 behind index.ts) and its schemas, the meeting's live feed (meetingFeed.ts), pure helpers
   test/          Test doubles shared by component tests (fake backend, fake websocket)
                  The frontend talks only to the backend API, through its /api rewrite
 ```
@@ -237,7 +237,7 @@ The main rules below are enforced by import-linter contracts in `backend/pyproje
 - **Mutes**: `Meetings.mute` is the one way a mute changes: one at a time per meeting, it stores it (only while the meeting is active), sets it here (`Mute.VOICE`, `Mute.CHAT`) and, for the voice, tells `when_voice_muted` listeners (`Voice.mute`, which stops the answer being spoken). `Meetings.restore_mutes` does the same at startup.
 - **Over**: The status poll and deletion can both report the same ending. `MeetingLifetimes.over` ignores duplicate endings while the meeting is remembered. The meeting reads as over first (`is_over` remembers the latest `REMEMBERED_OVER`, so a late question or page report warms no voice), then kept state goes, then every wind-down runs at once, each failure logged without stopping the others.
 
-State that cleans up after itself stays out: the Verifier's per-meeting pass locks (counted, dropped when the last user leaves; a post-call pass holds one after the call is over), `ChatInvocations`' in-flight count, page sockets, and Live hubs. `MeetingIngest` keeps when each meeting's connection was lost through `keep`. A new per-meeting dict that lives as long as the call goes through `keep`.
+State that cleans up after itself stays out: the Verifier's per-meeting pass locks (counted, dropped when the last user leaves; a post-call pass holds one after the call is over), `ChatInvocations`' in-flight count, page sockets, and the live feed. `MeetingIngest` keeps when each meeting's connection was lost through `keep`. A new per-meeting dict that lives as long as the call goes through `keep`.
 
 ## Dependencies of the L2 and L3 modules
 

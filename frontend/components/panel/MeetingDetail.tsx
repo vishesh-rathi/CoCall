@@ -22,8 +22,8 @@ import { shownCorrections } from "@/lib/transcript";
 import { cn } from "@/lib/utils";
 import { useAskPanel } from "@/hooks/useAskPanel";
 import { useCorrectionAlerts } from "@/hooks/useCorrectionAlerts";
-import { useLiveTranscript } from "@/hooks/useLiveTranscript";
 import { useMeeting } from "@/hooks/useMeeting";
+import { MeetingFeedContext, useFeedPart, useOpenMeetingFeed } from "@/hooks/useMeetingFeed";
 import { useMeetingLayout } from "@/hooks/useMeetingLayout";
 import { usePageReads } from "@/hooks/usePageReads";
 
@@ -53,8 +53,12 @@ function MeetingPage({ meetingId, onRefused }: Props & { onRefused: (value: true
   const { error, report, retry } = usePageReads();
   const { meeting, onChanged } = useMeeting(meetingId, report, onRefused);
   const active = meeting !== null && isActive(meeting.status);
-  const live = useLiveTranscript(meetingId, active, report, onRefused);
-  const { utterances, verdicts } = live;
+  const feed = useOpenMeetingFeed(meetingId, active, report, onRefused);
+  const utterances = useFeedPart(feed, (now) => now.utterances);
+  const verdicts = useFeedPart(feed, (now) => now.verdicts);
+  const loaded = useFeedPart(feed, (now) => now.loaded);
+  const verdictsLoaded = useFeedPart(feed, (now) => now.verdictsLoaded);
+  const reconnecting = useFeedPart(feed, (now) => now.reconnecting);
   const [script, setScript] = useState<Script>("native");
   const askPanel = useAskPanel(ASK_COMPOSER_ID);
   const { inset, railShown, fit } = useMeetingLayout(meeting !== null, askPanel);
@@ -63,70 +67,70 @@ function MeetingPage({ meetingId, onRefused }: Props & { onRefused: (value: true
     meetingId,
     corrections,
     utterances,
-    ready: live.loaded && live.verdictsLoaded,
+    ready: loaded && verdictsLoaded,
     onShow: askPanel.uncoverPage,
   });
 
   return (
-    <AppShell headerClassName={inset} fullBleed={railShown} className={fit.page}>
-      <div
-        className={cn("flex flex-1 transition-[padding] duration-200 ease-out", fit.body, inset)}
-      >
-        {railShown && <MeetingsRail currentId={meetingId} className="flex" />}
-        <main
-          className={cn(
-            "mx-auto w-full max-w-[90rem] min-w-0 flex-1 px-4 pt-5 pb-24 min-[1920px]:max-w-[110rem] min-[1920px]:px-10 sm:px-6 sm:pt-7 lg:px-8",
-            fit.main,
-          )}
+    <MeetingFeedContext value={feed}>
+      <AppShell headerClassName={inset} fullBleed={railShown} className={fit.page}>
+        <div
+          className={cn("flex flex-1 transition-[padding] duration-200 ease-out", fit.body, inset)}
         >
-          <MeetingTop
-            meeting={meeting}
-            script={script}
-            error={error}
-            onRetry={retry}
-            railShown={railShown}
-          />
-          <div className={cn("grid items-start gap-5 sm:gap-6 2xl:gap-8", fit.columns, fit.grid)}>
-            {/* Each column is as tall as what it holds, up to the height the page leaves it. */}
-            <div className={cn("min-w-0 animate-rise [animation-delay:60ms]", fit.column)}>
-              <LiveTranscript
-                className={fit.card}
-                meetingId={meetingId}
-                utterances={utterances}
-                verdicts={verdicts}
-                loaded={live.loaded}
-                status={meeting?.status ?? null}
-                reconnecting={live.reconnecting}
-                hearing={meeting?.hearing}
-                script={script}
-                onScriptChange={setScript}
-              />
-            </div>
-            {meeting && (
-              <MeetingSidePanel
-                meeting={meeting}
-                onChanged={onChanged}
-                live={live}
-                corrections={corrections}
-                alerts={alerts}
-                report={report}
-                className={cn("animate-rise [animation-delay:120ms]", fit.side)}
-              />
+          {railShown && <MeetingsRail currentId={meetingId} className="flex" />}
+          <main
+            className={cn(
+              "mx-auto w-full max-w-[90rem] min-w-0 flex-1 px-4 pt-5 pb-24 min-[1920px]:max-w-[110rem] min-[1920px]:px-10 sm:px-6 sm:pt-7 lg:px-8",
+              fit.main,
             )}
-          </div>
-        </main>
-      </div>
-      {meeting && (
-        <AskDock
-          meetingId={meeting.id}
-          materialChanges={live.sourceRevision}
-          open={askPanel.open}
-          docks={askPanel.docks}
-          onOpen={askPanel.show}
-          onClose={askPanel.hide}
-        />
-      )}
-    </AppShell>
+          >
+            <MeetingTop
+              meeting={meeting}
+              script={script}
+              error={error}
+              onRetry={retry}
+              railShown={railShown}
+            />
+            <div className={cn("grid items-start gap-5 sm:gap-6 2xl:gap-8", fit.columns, fit.grid)}>
+              {/* Each column is as tall as what it holds, up to the height the page leaves it. */}
+              <div className={cn("min-w-0 animate-rise [animation-delay:60ms]", fit.column)}>
+                <LiveTranscript
+                  className={fit.card}
+                  meetingId={meetingId}
+                  utterances={utterances}
+                  verdicts={verdicts}
+                  loaded={loaded}
+                  status={meeting?.status ?? null}
+                  reconnecting={reconnecting}
+                  hearing={meeting?.hearing}
+                  script={script}
+                  onScriptChange={setScript}
+                />
+              </div>
+              {meeting && (
+                <MeetingSidePanel
+                  meeting={meeting}
+                  onChanged={onChanged}
+                  corrections={corrections}
+                  alerts={alerts}
+                  report={report}
+                  className={cn("animate-rise [animation-delay:120ms]", fit.side)}
+                />
+              )}
+            </div>
+          </main>
+        </div>
+        {meeting && (
+          <AskDock
+            meetingId={meeting.id}
+            open={askPanel.open}
+            docks={askPanel.docks}
+            onOpen={askPanel.show}
+            onClose={askPanel.hide}
+          />
+        )}
+      </AppShell>
+    </MeetingFeedContext>
   );
 }
 

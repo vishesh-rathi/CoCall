@@ -19,7 +19,7 @@ from app.materials import (
     MeetingMaterials,
 )
 from app.meetings import MeetingPhase, MeetingRepository
-from app.transcript.live import Live
+from app.transcript.live import Change, Live
 from app.transcript.model import MeetingId, Participant, Utterance
 from app.transcript.repository import TranscriptRepository
 from app.verifier import (
@@ -103,6 +103,7 @@ class Setup:
             MaterialRepository(session_factory),
             self.knowledge_base,
             NO_KEYTERMS,
+            feed=Live[Change](),
         )
         self.materials.when_purged(self._forget)
         self.verdicts = VerdictRepository(session_factory)
@@ -125,7 +126,7 @@ class Setup:
             transcripts=self.transcripts,
             materials=self.materials,
             verdicts=self.verdicts,
-            live=self.live,
+            feed=self.live,
             web=self.web,
             web_checks_on=self.meetings.web_checks_on,
             phase_of=self._phase_of,

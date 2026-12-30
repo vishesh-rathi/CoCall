@@ -2,7 +2,7 @@
 
 import logging
 from dataclasses import dataclass
-from typing import Annotated, Literal, cast
+from typing import Annotated, cast
 from uuid import UUID
 
 from fastapi import Depends, HTTPException, Request, WebSocket, status
@@ -19,15 +19,16 @@ from app.ingest import MeetingIngest
 from app.invocations import ChatInvocations
 from app.materials import MeetingMaterials
 from app.meetings import Meeting, MeetingNotFoundError, Meetings
-from app.transcript.live import Live
+from app.transcript.live import Change, Live
 from app.transcript.model import Utterance
 from app.transcript.repository import TranscriptRepository
 from app.verifier import Verdict, VerdictRepository
-from app.voice import Voice
+from app.voice import Voice, VoiceState
 
 log = logging.getLogger(__name__)
 
-type PanelChange = Literal["materials_changed", "artifacts_changed", "chat_changed"]
+type PanelEvent = Utterance | Verdict | VoiceState | Artifact | Change
+"""What a meeting's Panels hear of as it happens."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,17 +39,14 @@ class Services:
     transcripts: TranscriptRepository
     materials: MeetingMaterials
     asks: Asks
-    live: Live[Utterance]
+    feed: Live[PanelEvent]
     verdicts: VerdictRepository
-    live_verdicts: Live[Verdict]
-    panel_changes: Live[PanelChange]
     ingest: MeetingIngest
     authenticator: Authenticator
     voice: Voice
     invocations: ChatInvocations
     exports: Exports
     artifacts: Artifacts
-    live_artifacts: Live[Artifact]
     deck_themes: DeckThemes
 
 

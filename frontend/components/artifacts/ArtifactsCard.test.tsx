@@ -3,9 +3,9 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { ArtifactsCard, type ArtifactsSummary } from "@/components/artifacts/ArtifactsCard";
-import { TooltipProvider } from "@/components/ui/tooltip";
 import type { Artifact, DeckTheme } from "@/lib/api";
 import { THEME_STORAGE_KEY } from "@/lib/deckThemes";
+import { aFeed, onPage } from "@/test/meeting-feed";
 import { fakeBackend } from "@/test/fake-backend";
 
 const ID = "6f1c0d4e-0000-4000-8000-000000000001";
@@ -107,22 +107,8 @@ function backend(routes: Parameters<typeof fakeBackend>[0]) {
 
 const ignore = () => undefined;
 
-function card(
-  live: Record<string, Artifact> = {},
-  sourceRevision = 1,
-  onSummary?: (summary: ArtifactsSummary) => void,
-) {
-  return (
-    <TooltipProvider>
-      <ArtifactsCard
-        meetingId={ID}
-        live={live}
-        sourceRevision={sourceRevision}
-        report={ignore}
-        onSummary={onSummary}
-      />
-    </TooltipProvider>
-  );
+function card(feed = aFeed(), onSummary?: (summary: ArtifactsSummary) => void) {
+  return onPage(<ArtifactsCard meetingId={ID} report={ignore} onSummary={onSummary} />, feed);
 }
 
 type User = ReturnType<typeof userEvent.setup>;
@@ -624,9 +610,10 @@ describe("ArtifactsCard", () => {
         }),
     });
     const summaries: ArtifactsSummary[] = [];
+    const feed = aFeed();
     const onSummary = (summary: ArtifactsSummary) => summaries.push(summary);
     const user = userEvent.setup();
-    const { rerender } = render(card({}, 1, onSummary));
+    render(card(feed, onSummary));
     await openNew(user);
 
     await user.type(request(), "  A follow-up recap  ");
@@ -654,22 +641,14 @@ describe("ArtifactsCard", () => {
     expect(screen.getByText(/create opens again once it's done/i)).toBeInTheDocument();
     await user.keyboard("{Escape}");
 
-    rerender(
-      card(
-        { "a-1": { ...queued, versions: [aVersion({ status: "writing", title: null })] } },
-        1,
-        onSummary,
-      ),
-    );
+    feed.set({
+      artifacts: { "a-1": { ...queued, versions: [aVersion({ status: "writing", title: null })] } },
+    });
     await waitFor(() => expect(screen.getByText("Writing")).toBeInTheDocument());
 
-    rerender(
-      card(
-        { "a-1": anArtifact({ versions: [aVersion({ unsupported_figures: 2 })] }) },
-        1,
-        onSummary,
-      ),
-    );
+    feed.set({
+      artifacts: { "a-1": anArtifact({ versions: [aVersion({ unsupported_figures: 2 })] }) },
+    });
     await waitFor(() => expect(screen.getByText("Ready")).toBeInTheDocument());
     expect(screen.getByText("2 to check")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Download v1 of Follow-up for Acme" })).toHaveAttribute(
@@ -684,9 +663,8 @@ describe("ArtifactsCard", () => {
 
   it("never lets an older push undo a newer status", async () => {
     backend({ [`GET ${PATH}`]: { status: 200, body: [anArtifact()] } });
-    render(
-      card({ "a-1": anArtifact({ versions: [aVersion({ status: "writing", title: null })] }) }),
-    );
+    const older = anArtifact({ versions: [aVersion({ status: "writing", title: null })] });
+    render(card(aFeed({ artifacts: { "a-1": older } })));
 
     await waitFor(() => expect(screen.getByText("Ready")).toBeInTheDocument());
     expect(screen.queryByText("Writing")).not.toBeInTheDocument();
@@ -826,7 +804,7 @@ describe("ArtifactsCard", () => {
       [`POST ${PATH}/a-1/restore`]: { status: 200, body: anArtifact() },
     });
     const user = userEvent.setup();
-    render(card({ "a-1": anArtifact() }));
+    render(card(aFeed({ artifacts: { "a-1": anArtifact() } })));
 
     await user.click(await screen.findByRole("button", { name: "More for Follow-up for Acme" }));
     await user.click(await screen.findByRole("menuitem", { name: "Delete" }));
@@ -841,14 +819,15 @@ describe("ArtifactsCard", () => {
     expect(await screen.findByRole("list", { name: "Artifacts" })).toBeInTheDocument();
   });
 
-  it("lists the Artifacts again after the live socket subscribes again", async () => {
+  it("lists the Artifacts again once the feed says they changed", async () => {
     let listed: Artifact[] = [];
     backend({ [`GET ${PATH}`]: () => ({ status: 200, body: listed }) });
-    const { rerender } = render(card({}, 1));
+    const feed = aFeed();
+    render(card(feed));
     await screen.findByText("No Artifacts yet");
 
     listed = [anArtifact({ requested_by: "Ravi" })];
-    rerender(card({}, 2));
+    feed.outdate("artifacts");
 
     expect(await screen.findByRole("list", { name: "Artifacts" })).toBeInTheDocument();
     expect(row(/^follow-up for acme/i)).toBeInTheDocument();
@@ -858,7 +837,8 @@ describe("ArtifactsCard", () => {
     const written = anArtifact();
     backend({ [`GET ${PATH}`]: { status: 200, body: [written] } });
     const user = userEvent.setup();
-    const { rerender } = render(card());
+    const feed = aFeed();
+    render(card(feed));
     await openRow(user, /v1/);
     await user.click(screen.getByRole("button", { name: "Revise" }));
     const box = () => screen.getByLabelText("What should change?");
@@ -872,7 +852,7 @@ describe("ArtifactsCard", () => {
         ...written.versions,
       ],
     };
-    rerender(card({ [written.id]: theirs }));
+    feed.set({ artifacts: { [written.id]: theirs } });
     expect(box()).toHaveValue("Shorter pricing");
     const revise = () =>
       within(screen.getByRole("form", { name: /^Revise/ })).getByRole("button", { name: "Revise" });
@@ -883,7 +863,7 @@ describe("ArtifactsCard", () => {
       revisable: true,
       versions: [aVersion({ number: 2 }), ...written.versions],
     };
-    rerender(card({ [written.id]: done }));
+    feed.set({ artifacts: { [written.id]: done } });
     expect(revise()).toBeEnabled();
 
     await user.click(screen.getByRole("button", { name: /v2/, expanded: true }));

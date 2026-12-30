@@ -264,13 +264,24 @@ _NOT_A_PHONE = re.compile(
     r"|\d{4}[-./]\d{1,2}[-./]\d{1,2}(?: \d{1,2})?"
     r"|(?:19|20)\d\d(?:\s*[-/ ]\s*(?:19|20)\d\d)+"
     r"|(?:19|20)\d\d[-.][\d.-]+"
-    r"|\d+00\s*-\s*\d+00"
     r"|\d+\.\d+(?:\s+\d+\.\d+)+"
     r"|\d{1,3}(?:[ ,.]\d{3})*[ ,.]000|\d{1,4}00000"
 )
-"""Numbers some region's local phone format accepts that are a date, a span of years, a range,
-a list of decimals or a round amount instead ("31-05-2026", "2026-12-22 10:30", "2025-2026",
-"3000-4000", "36.6 37.2", "4 500 000")."""
+"""Numbers some region's local phone format accepts that are a date, a span of years, a list
+of decimals or a round amount instead ("31-05-2026", "2026-12-22 10:30", "2025-2026",
+"36.6 37.2", "4 500 000")."""
+_ROUND_RANGE = re.compile(r"(\d+00)\s*-\s*([1-9]\d*00)")
+
+
+def _no_phone(number: str) -> bool:
+    """Whether it is one of `_NOT_A_PHONE`, or a range of round figures ("3000-4000"). A range
+    goes up: "98000-00000" and "98700-43200" are mobile numbers."""
+    span = _ROUND_RANGE.fullmatch(number)
+    if span is not None and int(span[1]) < int(span[2]):
+        return True
+    return _NOT_A_PHONE.fullmatch(number) is not None
+
+
 _CURRENCY_BEFORE = re.compile(rf"{CURRENCY}\s?$", re.IGNORECASE)
 _CURRENCY_AFTER = re.compile(rf"\s?{MONEY_WORD}", re.IGNORECASE)
 _CURRENCY_REACH = 5
@@ -295,7 +306,7 @@ class _PhoneRecognizer(PhoneRecognizer):
                 candidate[0], entities, cast(NlpArtifacts, nlp_artifacts)
             ):
                 found = candidate[0][result.start : result.end]
-                if not found.startswith("+") and _NOT_A_PHONE.fullmatch(found):
+                if not found.startswith("+") and _no_phone(found):
                     continue
                 result.start += candidate.start()
                 result.end += candidate.start()

@@ -22,6 +22,7 @@ from app.meetings.failures import COULDNT_SEND, LINK_NOT_USABLE, NEVER_GOT_IN, f
 from app.meetings.links import CallLink, read_link
 from app.meetings.model import Meeting, MeetingStatus
 from app.meetings.repository import AgentToRecall, MeetingRepository
+from app.transcript.live import Change, Publisher
 from app.transcript.model import MeetingId
 
 type IngestUrlFor = Callable[[str], str]
@@ -174,6 +175,7 @@ class Meetings:
         voice_page_url_for: VoicePageUrlFor,
         contents: MeetingContents,
         lifetimes: MeetingLifetimes,
+        feed: Publisher[Change],
         account_of: AccountOf,
         voice_available: bool = True,
         join_limits: JoinLimits = JoinLimits(),
@@ -188,6 +190,7 @@ class Meetings:
         self._contents = contents
         self._voice_available = voice_available
         self._lifetimes = lifetimes
+        self._feed = feed
         self._account_of = account_of
         self._join_limits = join_limits
         self._joins = RateLimiter(join_limits.per_hour, _HOUR_S)
@@ -438,6 +441,8 @@ class Meetings:
             if not await self._repository.set_mute(meeting_id, what, muted):
                 raise MeetingOverError(meeting_id)
             await self._put_into_effect(meeting_id, what, muted)
+        if what is Mute.CHAT:  # The voice tells of its own state.
+            self._feed.publish(meeting_id, Change.CHAT)
 
     async def restore_mutes(self) -> None:
         """Mute again what was muted in meetings still on before a restart (security review F5);

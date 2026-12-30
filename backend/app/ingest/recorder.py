@@ -11,7 +11,7 @@ import anyio.abc
 from app.core.background import in_background
 from app.core.db import MeetingGoneError
 from app.transcript.code_mixing import Transliterator, in_both_scripts
-from app.transcript.live import Live
+from app.transcript.live import Publisher
 from app.transcript.model import Utterance
 from app.transcript.repository import TranscriptRepository
 
@@ -28,7 +28,7 @@ class Recorder:
 
     transliterator: Transliterator
     transcripts: TranscriptRepository
-    live: Live[Utterance]
+    feed: Publisher[Utterance]
     check: Callable[[Utterance], Awaitable[object]]
     background: anyio.abc.TaskGroup
     store_attempts: int = 3
@@ -44,7 +44,7 @@ class Recorder:
         stored = await self._stored(utterance)
         if stored is None:
             return
-        self.live.publish(stored.meeting_id, stored)
+        self.feed.publish(stored.meeting_id, stored)
         in_background(self.background, self.check, stored)
 
     async def _stored(self, utterance: Utterance) -> Utterance | None:

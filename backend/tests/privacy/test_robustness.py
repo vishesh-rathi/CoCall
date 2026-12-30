@@ -8,7 +8,7 @@ import time
 from dataclasses import dataclass, field
 
 import pytest
-from hypothesis import HealthCheck, given, settings
+from hypothesis import HealthCheck, assume, given, settings
 from hypothesis import strategies as st
 
 from app.privacy import Audience, Kind, Redaction, detection, find
@@ -185,12 +185,25 @@ def test_a_mobile_number_never_leaves_however_it_is_written(
     before: str, after: str, digits: str, how: str, separator: str, split: tuple[int, ...]
 ) -> None:
     """Ended by a comma as a transcriber ends it: digits run straight into the next number
-    ("…43210 200 seats") read as one longer number, which is no phone number."""
+    ("…43210 200 seats") read as one longer number, which is no phone number. Two round halves
+    going up ("60000-70000") are a price range as much as a number, and read as the range."""
+    first, second = digits[:5], digits[5:]
+    assume(not (first.endswith("00") and second.endswith("00") and first < second))
     written = _written(digits, how, separator if how != "spoken" else " ", split)
 
     sent = Redaction().redact(f"{before} my number is {written}, {after}")
 
     assert not _survives(digits, sent), sent
+
+
+@pytest.mark.parametrize("number", ["98000-00000", "60000-00000", "98700-43200"])
+def test_a_round_mobile_number_is_no_price_range(number: str) -> None:
+    assert number not in Redaction().redact(f"my number is {number}, thanks")
+
+
+def test_a_round_price_range_is_kept() -> None:
+    said = "The seats are 3000-4000, and setup is 60000 - 70000, for the year"
+    assert Redaction().redact(said) == said
 
 
 @_SLOW

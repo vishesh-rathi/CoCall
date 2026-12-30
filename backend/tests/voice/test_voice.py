@@ -19,6 +19,7 @@ from app.speech.model import (
     SpeechListener,
     VoicedFor,
 )
+from app.transcript.live import Live
 from app.transcript.model import MeetingId, Participant, Utterance
 from app.voice import AnswerTiming, Voice, VoiceState
 from app.voice.answering import ANSWERED_IN_CHAT_WHILE_BUSY
@@ -45,6 +46,7 @@ class Rig:
     recorded: list[Utterance]
     serving: asyncio.Task[None]
     lifetimes: MeetingLifetimes
+    feed: Live[VoiceState]
 
     async def listener(self) -> SpeechListener:
         listener = await self.voice.listen(MEETING)
@@ -59,6 +61,7 @@ async def rig(
     bulbul, page, chat = FakeBulbul(), FakePage(), FakeChat()
     recorded: list[Utterance] = []
     lifetimes = MeetingLifetimes()
+    feed = Live[VoiceState]()
 
     async def record(utterance: Utterance) -> None:
         recorded.append(utterance)
@@ -75,6 +78,7 @@ async def rig(
             voice_on=is_voice_on,
             per_meeting=RateLimiter(10, 60.0),
             per_sender=RateLimiter(10, 60.0),
+            feed=feed,
             background=background,
             answer_timing=timing,
             lifetimes=lifetimes,
@@ -82,7 +86,7 @@ async def rig(
         serving = asyncio.create_task(voice.serve_page(MEETING, page))
         await asyncio.sleep(0)
         try:
-            yield Rig(voice, page, bulbul, chat, recorded, serving, lifetimes)
+            yield Rig(voice, page, bulbul, chat, recorded, serving, lifetimes, feed)
         finally:
             serving.cancel()
             await asyncio.gather(serving, return_exceptions=True)
@@ -137,8 +141,8 @@ async def test_muting_shows_on_the_tile_and_ignores_questions_until_unmuted() ->
         assert (r.voice.state(MEETING), r.voice.is_muted(MEETING)) == (VoiceState.IDLE, False)
 
 
-async def test_states_are_told_to_subscribers() -> None:
-    async with rig(Answering()) as r, r.voice.subscribe(MEETING) as states:
+async def test_each_state_reaches_the_feed() -> None:
+    async with rig(Answering()) as r, r.feed.subscribe(MEETING) as states:
         await r.voice.mute(MEETING, True)
         assert await anext(states) is VoiceState.MUTED
 

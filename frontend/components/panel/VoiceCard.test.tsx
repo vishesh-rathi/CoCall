@@ -4,14 +4,11 @@ import { describe, expect, it, vi } from "vitest";
 
 import { VoiceCard } from "@/components/panel/VoiceCard";
 import type { VoiceState } from "@/lib/api";
-import { fakeBackend } from "@/test/fake-backend";
+import { aFeed, onPage } from "@/test/meeting-feed";
 
-const ID = "6f1c0d4e-0000-4000-8000-000000000001";
-const MUTE = `POST /api/meetings/${ID}/voice/mute`;
-
-function card(state: VoiceState, onChange = vi.fn()) {
-  render(<VoiceCard revision={{ current: 0 }} meetingId={ID} state={state} onChange={onChange} />);
-  return { onChange };
+function card(voice: VoiceState | null, muteVoice = vi.fn(async () => undefined)) {
+  render(onPage(<VoiceCard />, { ...aFeed({ voice }), muteVoice }));
+  return muteVoice;
 }
 
 describe("VoiceCard", () => {
@@ -29,52 +26,47 @@ describe("VoiceCard", () => {
     expect(status).toHaveTextContent(detail);
   });
 
+  it("shows nothing until told what the voice is doing", () => {
+    card(null);
+
+    expect(screen.queryByRole("region", { name: "Voice" })).toBeNull();
+  });
+
   it("mutes, disabled while the request is in flight", async () => {
-    let reply: (value: { status: number; body: unknown }) => void = () => {};
-    const requests = fakeBackend({
-      [MUTE]: () => new Promise((resolve) => (reply = resolve)),
-    });
-    const { onChange } = card("speaking");
+    let done = () => {};
+    const muteVoice = card(
+      "speaking",
+      vi.fn(() => new Promise<undefined>((resolve) => (done = () => resolve(undefined)))),
+    );
     const button = screen.getByRole("button", { name: "Mute voice" });
 
     await userEvent.click(button);
 
     expect(button).toBeDisabled();
-    expect(requests.at(-1)?.body).toEqual({ muted: true });
-    reply({ status: 200, body: { state: "muted", muted: true } });
-    await waitFor(() => expect(onChange).toHaveBeenCalledWith("muted"));
-    expect(button).toBeEnabled();
+    expect(muteVoice).toHaveBeenCalledWith(true);
+    done();
+    await waitFor(() => expect(button).toBeEnabled());
   });
 
   it("unmutes when muted", async () => {
-    const requests = fakeBackend({
-      [MUTE]: { status: 200, body: { state: "idle", muted: false } },
-    });
-    const { onChange } = card("muted");
+    const muteVoice = card("muted");
+    const button = screen.getByRole("button", { name: "Unmute voice" });
+    expect(button).toHaveAttribute("aria-pressed", "true");
 
-    await userEvent.click(screen.getByRole("button", { name: "Unmute voice" }));
+    await userEvent.click(button);
 
-    await waitFor(() => expect(onChange).toHaveBeenCalledWith("idle"));
-    expect(requests.at(-1)?.body).toEqual({ muted: false });
-    expect(screen.getByRole("button", { name: "Unmute voice" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
+    expect(muteVoice).toHaveBeenCalledWith(false);
   });
 
   it("says why muting failed and leaves the state as it was", async () => {
-    fakeBackend({
-      [MUTE]: {
-        status: 409,
-        body: { detail: "This meeting was joined without voice." },
-      },
-    });
-    const { onChange } = card("idle");
+    card(
+      "idle",
+      vi.fn(() => Promise.reject(new Error("This meeting was joined without voice."))),
+    );
 
     await userEvent.click(screen.getByRole("button", { name: "Mute voice" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("joined without voice");
-    expect(onChange).not.toHaveBeenCalled();
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Mute voice" })).toBeEnabled();
   });
 });

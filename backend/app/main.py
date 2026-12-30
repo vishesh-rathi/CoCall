@@ -19,7 +19,7 @@ from app import privacy, providers
 from app.accounts import UserRepository
 from app.answers import Answers, AskRepository, Asks, Moderation, WebLookup
 from app.api import routes
-from app.api.deps import PanelChange, Services, signed_in
+from app.api.deps import PanelEvent, Services, signed_in
 from app.api.errors import invalid_request, meeting_not_found, owner_only, unexpected
 from app.api.ingest import ingest_url, redact_tokens_in_server_logs, voice_page_url
 from app.api.upload_limit import UploadSizeLimit
@@ -27,7 +27,6 @@ from app.artifacts import (
     DEFAULT_ARTIFACT_LIMITS,
     MAX_OUTLINE_BYTES,
     MAX_THEME_BYTES,
-    Artifact,
     ArtifactFiles,
     ArtifactLimits,
     ArtifactRepository,
@@ -95,11 +94,10 @@ from app.meetings import (
 from app.speech import Recognition, SpeechPipeline
 from app.transcript.code_mixing import Transliterator
 from app.transcript.live import Live
-from app.transcript.model import MeetingId, Utterance
+from app.transcript.model import MeetingId
 from app.transcript.repository import TranscriptRepository
 from app.verifier import (
     Gates,
-    Verdict,
     VerdictRepository,
     Verifier,
 )
@@ -182,6 +180,7 @@ class _Backend:
     http: httpx.AsyncClient
     background: anyio.abc.TaskGroup
     lifetimes: MeetingLifetimes
+    feed: Live[PanelEvent]
     transcripts: TranscriptRepository
     meetings: MeetingRepository
 
@@ -192,7 +191,6 @@ class _Answering:
 
     verifier: Verifier
     verdicts: VerdictRepository
-    live_verdicts: Live[Verdict]
     answers: Answers
     asks: Asks
 
@@ -204,7 +202,6 @@ class _LivePipeline:
     ingest: MeetingIngest
     voice: Voice
     invocations: ChatInvocations
-    live: Live[Utterance]
 
 
 def create_app(settings: Settings | None = None, overrides: Overrides | None = None) -> FastAPI:
@@ -264,6 +261,7 @@ def create_app(settings: Settings | None = None, overrides: Overrides | None = N
                     http=http,
                     background=background,
                     lifetimes=MeetingLifetimes(),
+                    feed=Live[PanelEvent](),
                     transcripts=TranscriptRepository(session_factory),
                     meetings=MeetingRepository(session_factory),
                 )
@@ -272,12 +270,12 @@ def create_app(settings: Settings | None = None, overrides: Overrides | None = N
                     MaterialRepository(session_factory),
                     overrides.knowledge_base or providers.knowledge_base(settings),
                     models.fast,
+                    feed=backend.feed,
                     limits=material_limits,
                     screen=screen,
                 )
                 deck_themes = DeckThemes(ThemeRepository(session_factory))
-                live_artifacts = Live[Artifact]()
-                artifacts = _artifacts(backend, materials, deck_themes, live_artifacts)
+                artifacts = _artifacts(backend, materials, deck_themes)
                 authenticator = overrides.authenticator or providers.authenticator(http, settings)
                 users = UserRepository(session_factory, still_exists=authenticator.still_exists)
                 users.when_email_changes(backend.meetings.move_delegate)
@@ -288,6 +286,7 @@ def create_app(settings: Settings | None = None, overrides: Overrides | None = N
                     voice_page_url_for=partial(voice_page_url, settings),
                     contents=EveryContents(materials, artifacts),
                     lifetimes=backend.lifetimes,
+                    feed=backend.feed,
                     account_of=users.get,
                     voice_available=not bridge_messages.transcribes,
                     join_limits=JoinLimits(
@@ -316,9 +315,8 @@ def create_app(settings: Settings | None = None, overrides: Overrides | None = N
                     transcripts=backend.transcripts,
                     materials=materials,
                     asks=answering.asks,
-                    live=pipeline.live,
+                    feed=backend.feed,
                     verdicts=answering.verdicts,
-                    live_verdicts=answering.live_verdicts,
                     ingest=pipeline.ingest,
                     authenticator=authenticator,
                     voice=pipeline.voice,
@@ -327,8 +325,6 @@ def create_app(settings: Settings | None = None, overrides: Overrides | None = N
                         models.careful, ExportLimits(per_minute=settings.exports_per_minute)
                     ),
                     artifacts=artifacts,
-                    live_artifacts=live_artifacts,
-                    panel_changes=Live[PanelChange](),
                     deck_themes=deck_themes,
                 )
                 await artifacts.fail_interrupted()
@@ -385,7 +381,6 @@ def _artifacts(
     backend: _Backend,
     materials: MeetingMaterials,
     deck_themes: DeckThemes,
-    live: Live[Artifact],
 ) -> Artifacts:
     settings, overrides = backend.settings, backend.overrides
     writer = overrides.artifact_writer or _artifact_writer(
@@ -398,7 +393,7 @@ def _artifacts(
         ArtifactRepository(backend.sessions),
         writer,
         overrides.artifact_files or providers.artifact_files(settings),
-        live,
+        backend.feed,
         backend.background,
         per_hour=settings.artifacts_per_hour,
         limits=overrides.artifact_limits,
@@ -418,7 +413,6 @@ def _answering(
     # Answers and the Verifier draw on one share per meeting.
     web_shares = RateLimiter(settings.web_lookups_per_meeting_per_day, _DAY_S)
     verdicts = VerdictRepository(backend.sessions)
-    live_verdicts = Live[Verdict]()
     verifier = Verifier(
         fast_model=models.fast,
         model=models.careful,
@@ -434,7 +428,7 @@ def _answering(
         transcripts=backend.transcripts,
         materials=materials,
         verdicts=verdicts,
-        live=live_verdicts,
+        feed=backend.feed,
         web=web_search,
         web_checks_on=repository.web_checks_on,
         phase_of=repository.phase_of,
@@ -464,7 +458,7 @@ def _answering(
         per_minute=settings.asks_per_minute,
         per_hour=settings.asks_per_hour,
     )
-    return _Answering(verifier, verdicts, live_verdicts, answers, asks)
+    return _Answering(verifier, verdicts, answers, asks)
 
 
 def _live_pipeline(
@@ -477,11 +471,10 @@ def _live_pipeline(
 ) -> _LivePipeline:
     settings, overrides = backend.settings, backend.overrides
     http, background, lifetimes = backend.http, backend.background, backend.lifetimes
-    live = Live[Utterance]()
     recorder = Recorder(
         overrides.transliterator or providers.transliterator(http, settings),
         backend.transcripts,
-        live,
+        backend.feed,
         answering.verifier.check,
         background,
     )
@@ -500,6 +493,7 @@ def _live_pipeline(
         per_meeting=rates.per_meeting,
         per_sender=rates.per_sender,
         notices=rates.notices,
+        feed=backend.feed,
         speaks_to_agent=AddressJudge(
             backend.gateway.decisions(Role.ADDRESS_GATE, http)
         ).speaks_to_agent,
@@ -521,7 +515,7 @@ def _live_pipeline(
         background=background,
         lifetimes=lifetimes,
     )
-    return _LivePipeline(ingest, voice, invocations, live)
+    return _LivePipeline(ingest, voice, invocations)
 
 
 def _start_background(

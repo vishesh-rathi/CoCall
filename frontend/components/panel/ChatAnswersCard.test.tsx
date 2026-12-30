@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
 import { ChatAnswersCard } from "@/components/panel/ChatAnswersCard";
+import { onPage } from "@/test/meeting-feed";
 import { fakeBackend } from "@/test/fake-backend";
 
 const ID = "6f1c0d4e-0000-4000-8000-000000000001";
@@ -13,7 +14,7 @@ describe("ChatAnswersCard", () => {
   it("shows whether CoCall answers in chat, read from the backend", async () => {
     fakeBackend({ [STATE]: { status: 200, body: { muted: false } } });
 
-    render(<ChatAnswersCard meetingId={ID} report={vi.fn()} />);
+    render(onPage(<ChatAnswersCard meetingId={ID} report={vi.fn()} />));
 
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Answering"));
     expect(screen.getByRole("button", { name: "Mute chat answers" })).toHaveAttribute(
@@ -28,7 +29,7 @@ describe("ChatAnswersCard", () => {
       [STATE]: { status: 200, body: { muted: false } },
       [MUTE]: () => new Promise((resolve) => (reply = resolve)),
     });
-    render(<ChatAnswersCard meetingId={ID} report={vi.fn()} />);
+    render(onPage(<ChatAnswersCard meetingId={ID} report={vi.fn()} />));
     const button = await screen.findByRole("button", { name: "Mute chat answers" });
     await waitFor(() => expect(button).toBeEnabled());
 
@@ -49,7 +50,7 @@ describe("ChatAnswersCard", () => {
       [STATE]: { status: 200, body: { muted: true } },
       [MUTE]: { status: 404, body: { detail: "Meeting not found." } },
     });
-    render(<ChatAnswersCard meetingId={ID} report={vi.fn()} />);
+    render(onPage(<ChatAnswersCard meetingId={ID} report={vi.fn()} />));
     const button = await screen.findByRole("button", { name: "Unmute chat answers" });
 
     await userEvent.click(button);
@@ -61,7 +62,7 @@ describe("ChatAnswersCard", () => {
   it("can't be toggled before the state is known", () => {
     fakeBackend({ [STATE]: () => new Promise(() => {}) });
 
-    render(<ChatAnswersCard meetingId={ID} report={vi.fn()} />);
+    render(onPage(<ChatAnswersCard meetingId={ID} report={vi.fn()} />));
 
     expect(screen.getByRole("status")).toHaveTextContent("Checking…");
     expect(screen.getByRole("button", { name: "Mute chat answers" })).toBeDisabled();
