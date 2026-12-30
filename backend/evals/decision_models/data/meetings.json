@@ -1,0 +1,91 @@
+{
+  "l3a": {
+    "seller": "Nirvaha Systems",
+    "client": "Kesari Agro Foods",
+    "participants": [
+      {
+        "name": "Rohan Mehta",
+        "company": "Nirvaha Systems",
+        "role": "Account Executive"
+      },
+      {
+        "name": "Anjali Iyer",
+        "company": "Nirvaha Systems",
+        "role": "Solutions Engineer"
+      },
+      {
+        "name": "Sanjay Kulkarni",
+        "company": "Kesari Agro Foods",
+        "role": "CFO"
+      },
+      {
+        "name": "Meenakshi Rao",
+        "company": "Kesari Agro Foods",
+        "role": "Head of Procurement"
+      }
+    ]
+  },
+  "l3b": {
+    "seller": "Sutradhar Insights",
+    "client": "Aranya Capital",
+    "participants": [
+      {
+        "name": "Neha Bansal",
+        "company": "Sutradhar Insights",
+        "role": "Head of Sales"
+      },
+      {
+        "name": "Karthik Venkatesh",
+        "company": "Sutradhar Insights",
+        "role": "Lead Analyst"
+      },
+      {
+        "name": "Vikram Malhotra",
+        "company": "Aranya Capital",
+        "role": "Chief Strategy Officer"
+      },
+      {
+        "name": "Pooja Deshmukh",
+        "company": "Aranya Capital",
+        "role": "Head of Product"
+      }
+    ]
+  },
+  "hard": {
+    "seller": "Orbit Cloud",
+    "client": "Bharat Fresh Retail",
+    "participants": [
+      {
+        "name": "Arjun Nair",
+        "company": "Orbit Cloud",
+        "role": "Account Executive"
+      },
+      {
+        "name": "Divya Shah",
+        "company": "Orbit Cloud",
+        "role": "Solutions Engineer"
+      },
+      {
+        "name": "Kabir Sethi",
+        "company": "Bharat Fresh Retail",
+        "role": "CTO"
+      },
+      {
+        "name": "Lata Pillai",
+        "company": "Bharat Fresh Retail",
+        "role": "Head of Procurement"
+      }
+    ]
+  },
+  "real": {
+    "seller": "CoCall",
+    "client": "CoCall (internal test)",
+    "participants": [
+      {
+        "name": "Vishesh",
+        "company": "CoCall",
+        "role": "Founder"
+      }
+    ]
+  }
+}

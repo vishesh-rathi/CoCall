@@ -3,9 +3,9 @@ from datetime import UTC, datetime
 
 import pytest
 
-from cocall.recall import RecallPayloadError, parse_audio_packet
-from cocall.speech.model import AudioChunk
-from cocall.transcript.model import Participant
+from app.recall import RecallPayloadError, parse_audio_packet
+from app.speech.model import AudioChunk
+from app.transcript.model import Participant
 from tests.recall.packets import audio_packet
 
 
@@ -47,3 +47,16 @@ def test_malformed_packet_is_rejected() -> None:
 def test_non_json_packet_is_rejected() -> None:
     with pytest.raises(RecallPayloadError):
         parse_audio_packet("not json")
+
+
+def test_a_packet_that_is_not_whole_16_bit_samples_is_rejected() -> None:
+    with pytest.raises(RecallPayloadError):
+        parse_audio_packet(audio_packet(pcm=b"\x01\x02\x03"))
+
+
+def test_a_packet_without_a_timezone_is_rejected() -> None:
+    message = json.loads(audio_packet())
+    message["data"]["data"]["timestamp"]["absolute"] = "2026-11-20T10:00:00"
+
+    with pytest.raises(RecallPayloadError):
+        parse_audio_packet(json.dumps(message))

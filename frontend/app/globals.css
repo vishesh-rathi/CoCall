@@ -1,0 +1,514 @@
+/* Clerk's components sit in their own layer so Tailwind utilities can still adjust them. */
+@layer theme, base, clerk, components, utilities;
+
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  /* Inter for Latin; Noto for each Indic script Sarvam transcribes, loaded only when used. */
+  --font-sans:
+    var(--font-inter), var(--font-devanagari), var(--font-gujarati), var(--font-bengali),
+    var(--font-gurmukhi), var(--font-tamil), var(--font-telugu), var(--font-kannada),
+    var(--font-malayalam), var(--font-oriya), ui-sans-serif, system-ui, sans-serif;
+  --font-heading: var(--font-sans);
+  /* Headings: page and meeting titles, empty states and the sign-in story. */
+  --font-display: var(--font-jakarta), var(--font-sans);
+  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --color-foreground: var(--foreground);
+  --color-background: var(--background);
+  --color-faint: var(--faint);
+  --color-brand: var(--brand);
+  --color-brand-foreground: var(--brand-foreground);
+  --color-brand-soft: var(--brand-soft);
+  --color-live: var(--live);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-brand-ink: var(--brand-ink);
+
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.4);
+
+  --shadow-card:
+    0 1px 2px color-mix(in oklch, var(--shadow-ink) 7%, transparent), 0 0 0 1px var(--border);
+  --shadow-raised:
+    0 1px 1px color-mix(in oklch, var(--shadow-ink) 6%, transparent),
+    0 6px 16px -4px color-mix(in oklch, var(--shadow-ink) 14%, transparent), 0 0 0 1px var(--border);
+  --shadow-float:
+    0 2px 4px color-mix(in oklch, var(--shadow-ink) 8%, transparent),
+    0 18px 44px -10px color-mix(in oklch, var(--shadow-ink) 26%, transparent),
+    0 0 0 1px var(--border);
+
+  --animate-rise: rise 420ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-wave: wave 1.1s ease-in-out infinite;
+  --animate-blink: blink 1.4s ease-in-out infinite;
+  --animate-pop: pop 320ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+
+  @keyframes blink {
+    0%,
+    100% {
+      opacity: 1;
+    }
+    50% {
+      opacity: 0.2;
+    }
+  }
+  @keyframes pop {
+    from {
+      opacity: 0;
+      transform: scale(0.6);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1);
+    }
+  }
+
+  @keyframes rise {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  @keyframes wave {
+    0%,
+    100% {
+      transform: scaleY(0.35);
+    }
+    50% {
+      transform: scaleY(1);
+    }
+  }
+}
+
+:root {
+  --radius: 0.625rem;
+  /* Light: a warm cream canvas, paper-white surfaces and a burnt-orange accent. */
+  --background: oklch(0.972 0.016 84);
+  --faint: oklch(0.962 0.018 82);
+  --foreground: oklch(0.235 0.026 48);
+  --card: oklch(0.993 0.007 85);
+  --card-foreground: var(--foreground);
+  --popover: oklch(0.995 0.006 85);
+  --popover-foreground: var(--foreground);
+  /* Deep enough for cream text on it (4.8:1) and for orange text on the cream canvas. */
+  --primary: oklch(0.565 0.18 41);
+  --primary-foreground: oklch(0.99 0.008 85);
+  --secondary: oklch(0.94 0.024 78);
+  --secondary-foreground: var(--foreground);
+  --muted: oklch(0.942 0.022 80);
+  --muted-foreground: oklch(0.43 0.03 52);
+  --accent: oklch(0.93 0.035 70);
+  --accent-foreground: var(--foreground);
+  --destructive: oklch(0.52 0.2 27);
+  --border: oklch(0.885 0.026 76);
+  --input: oklch(0.79 0.03 72);
+  --ring: oklch(0.66 0.18 46);
+  --brand: oklch(0.565 0.18 41);
+  --brand-foreground: oklch(0.99 0.008 85);
+  --brand-soft: oklch(0.93 0.05 60);
+  --brand-ink: oklch(0.47 0.15 40);
+  --live: oklch(0.6 0.17 150);
+  --success: oklch(0.6 0.16 150);
+  --warning: oklch(0.74 0.16 72);
+  --shadow-ink: oklch(0.35 0.06 50);
+}
+
+.dark {
+  /* Dark: warm espresso surfaces, cream text and a glowing amber-orange accent. */
+  --background: oklch(0.165 0.012 55);
+  --faint: oklch(0.185 0.013 55);
+  --foreground: oklch(0.95 0.014 82);
+  --card: oklch(0.205 0.014 55);
+  --card-foreground: var(--foreground);
+  --popover: oklch(0.235 0.016 55);
+  --popover-foreground: var(--foreground);
+  --primary: oklch(0.74 0.16 55);
+  --primary-foreground: oklch(0.2 0.03 48);
+  --secondary: oklch(0.26 0.016 55);
+  --secondary-foreground: var(--foreground);
+  --muted: oklch(0.25 0.015 55);
+  --muted-foreground: oklch(0.78 0.02 72);
+  --accent: oklch(0.28 0.03 55);
+  --accent-foreground: var(--foreground);
+  --destructive: oklch(0.67 0.2 25);
+  --border: oklch(0.93 0.03 70 / 10%);
+  --input: oklch(0.93 0.03 70 / 24%);
+  --ring: oklch(0.74 0.15 55);
+  --brand: oklch(0.74 0.16 55);
+  --brand-foreground: oklch(0.2 0.03 48);
+  --brand-soft: oklch(0.3 0.06 52);
+  --brand-ink: oklch(0.8 0.14 60);
+  --live: oklch(0.72 0.18 150);
+  --success: oklch(0.72 0.16 150);
+  --warning: oklch(0.8 0.15 78);
+  --shadow-ink: oklch(0.05 0.01 50);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    @apply font-sans antialiased;
+    text-rendering: optimizeLegibility;
+    -webkit-tap-highlight-color: transparent;
+  }
+  /* Large monitors at 1x: grow everything (sizes are in rem) rather than leave a small island. */
+  @media (min-width: 1920px) {
+    html {
+      font-size: 106.25%;
+    }
+  }
+  @media (min-width: 2400px) {
+    html {
+      font-size: 118.75%;
+    }
+  }
+  body {
+    @apply bg-background text-foreground;
+    /* Inter's clearer l, I and 1 and contextual alternates; optical sizes for every size. */
+    font-feature-settings: "cv05", "cv08", "calt";
+    font-optical-sizing: auto;
+    line-height: 1.55;
+  }
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+  /* Edge's own reveal button would sit beside the password field's show/hide one. */
+  input::-ms-reveal,
+  input::-ms-clear {
+    display: none;
+  }
+  ::selection {
+    background: color-mix(in oklch, var(--brand) 22%, transparent);
+  }
+  /* Anything you can act on shows a hand; anything switched off says so. */
+  a[href],
+  button,
+  summary,
+  select,
+  label[for],
+  input[type="checkbox"],
+  input[type="radio"],
+  [role="button"],
+  [role="radio"],
+  [role="checkbox"],
+  [role="switch"],
+  [role="tab"],
+  [role="option"],
+  [role="menuitem"],
+  [role="menuitemradio"],
+  [role="menuitemcheckbox"] {
+    cursor: pointer;
+  }
+  :is(button, [role="button"], [role="radio"], [role="menuitem"], select, input):disabled,
+  [aria-disabled="true"],
+  [data-disabled] {
+    cursor: not-allowed;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 1ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 1ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+@layer utilities {
+  /* A coloured tag; set --hue on it or a parent. A quiet tint of a hue: enough colour to tell labels apart, never enough to shout. */
+  .chip {
+    background: oklch(0.965 0.018 var(--hue, 60));
+    color: oklch(0.44 0.07 var(--hue, 60));
+    box-shadow: inset 0 0 0 1px oklch(0.89 0.03 var(--hue, 60));
+  }
+  .dark .chip {
+    background: oklch(0.3 0.025 var(--hue, 60) / 0.55);
+    color: oklch(0.86 0.05 var(--hue, 60));
+    box-shadow: inset 0 0 0 1px oklch(0.6 0.04 var(--hue, 60) / 0.28);
+  }
+  /* A gentle lift for clickable cards and rows. */
+  .lift {
+    transition:
+      transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 220ms ease,
+      background-color 160ms ease;
+  }
+  .lift:hover {
+    transform: translateY(-1px);
+    box-shadow: var(--shadow-raised);
+  }
+  .lift:active {
+    transform: translateY(0) scale(0.995);
+  }
+  /* Indic scripts need more room between lines than Latin, for marks above and below. */
+  .reading {
+    font-size: 0.96875rem;
+    line-height: 1.7rem;
+    text-wrap: pretty;
+    letter-spacing: -0.003em;
+  }
+  @media (min-width: 640px) {
+    .reading {
+      font-size: 1rem;
+      line-height: 1.75rem;
+    }
+  }
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
+  .surface {
+    background: var(--card);
+    box-shadow: var(--shadow-card);
+  }
+  .surface-raised {
+    background: var(--card);
+    box-shadow: var(--shadow-raised);
+  }
+  /* A faint dot grid for empty canvases and the auth showcase. */
+  .dot-grid {
+    background-image: radial-gradient(
+      color-mix(in oklch, var(--foreground) 9%, transparent) 1px,
+      transparent 1px
+    );
+    background-size: 18px 18px;
+  }
+}
+
+/* Every scrollbar, the page's included: a rounded thumb that floats inside a clear track, inset
+   from the ends, with a hairline edge so it reads as a solid object on either theme. It thickens
+   under the pointer and takes the brand colour while dragged. The thumb keeps the browser's own
+   length, so its size shows how much there is and it travels the whole track. Chrome and Safari
+   draw it from the ::-webkit-scrollbar parts, which they ignore on any element given a
+   scrollbar-color or scrollbar-width, so those are set only for Firefox. */
+@layer base {
+  @supports selector(::-webkit-scrollbar) {
+    ::-webkit-scrollbar {
+      width: 14px;
+      height: 14px;
+      background: transparent;
+    }
+    ::-webkit-scrollbar-track {
+      margin: 6px;
+      border: 4px solid transparent;
+      border-radius: 9999px;
+      background: transparent;
+      background-clip: padding-box;
+    }
+    ::-webkit-scrollbar-corner {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-button {
+      display: none;
+    }
+    ::-webkit-scrollbar-thumb {
+      min-height: 2.75rem;
+      min-width: 2.75rem;
+      border: 4px solid transparent;
+      border-radius: 9999px;
+      background-clip: padding-box;
+      background-color: color-mix(in oklch, var(--foreground) 26%, transparent);
+      box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--foreground) 8%, transparent);
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      border-width: 3px;
+      background-color: color-mix(in oklch, var(--foreground) 44%, transparent);
+    }
+    ::-webkit-scrollbar-thumb:active {
+      border-width: 3px;
+      background-color: var(--primary);
+      box-shadow: none;
+    }
+  }
+  @supports not selector(::-webkit-scrollbar) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: color-mix(in oklch, var(--foreground) 26%, transparent) transparent;
+    }
+  }
+}
+
+@layer utilities {
+  /* For the app's own scroll areas: the same thumb, quieter until the pointer is over the area,
+     when a faint rail appears behind it. The gutter is kept so content doesn't shift when it
+     starts to overflow. */
+  .scrollbar-slim {
+    scrollbar-gutter: stable;
+  }
+  @supports selector(::-webkit-scrollbar) {
+    .scrollbar-slim::-webkit-scrollbar-thumb {
+      background-color: color-mix(in oklch, var(--foreground) 16%, transparent);
+    }
+    .scrollbar-slim:hover::-webkit-scrollbar-track,
+    .scrollbar-slim:focus-within::-webkit-scrollbar-track {
+      background-color: color-mix(in oklch, var(--foreground) 5%, transparent);
+    }
+    .scrollbar-slim:hover::-webkit-scrollbar-thumb,
+    .scrollbar-slim:focus-within::-webkit-scrollbar-thumb {
+      background-color: color-mix(in oklch, var(--foreground) 30%, transparent);
+    }
+    .scrollbar-slim::-webkit-scrollbar-thumb:hover {
+      background-color: color-mix(in oklch, var(--foreground) 46%, transparent);
+    }
+    .scrollbar-slim::-webkit-scrollbar-thumb:active {
+      background-color: var(--primary);
+    }
+  }
+  @supports not selector(::-webkit-scrollbar) {
+    .scrollbar-slim {
+      scrollbar-color: color-mix(in oklch, var(--foreground) 16%, transparent) transparent;
+      transition: scrollbar-color 200ms;
+    }
+    .scrollbar-slim:hover,
+    .scrollbar-slim:focus-within {
+      scrollbar-color: color-mix(in oklch, var(--foreground) 30%, transparent) transparent;
+    }
+  }
+  /* Scrolls without a scrollbar, for a row of tabs that only overflows on narrow screens. */
+  .scrollbar-none {
+    scrollbar-width: none;
+  }
+  .scrollbar-none::-webkit-scrollbar {
+    display: none;
+  }
+  /* Fades a scroll box's bottom edge while there's more below, and not once scrolled to the end.
+     Where scroll-driven animations aren't supported, or nothing overflows, there's no fade. */
+  @supports (animation-timeline: scroll()) {
+    .scroll-fade-bottom {
+      mask-image: linear-gradient(to bottom, #000 calc(100% - var(--scroll-fade)), transparent);
+      animation: scroll-fade-bottom linear both;
+      animation-timeline: scroll(self);
+    }
+  }
+}
+
+@property --scroll-fade {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@keyframes scroll-fade-bottom {
+  from,
+  92% {
+    --scroll-fade: 3rem;
+  }
+  to {
+    --scroll-fade: 0px;
+  }
+}
+
+@layer utilities {
+  /* Children rise in one after another as a page opens: once, quickly, never in a loop. */
+  .stagger > * {
+    animation: rise 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .stagger > :nth-child(2) {
+    animation-delay: 60ms;
+  }
+  .stagger > :nth-child(3) {
+    animation-delay: 120ms;
+  }
+  .stagger > :nth-child(4) {
+    animation-delay: 180ms;
+  }
+  .stagger > :nth-child(5) {
+    animation-delay: 240ms;
+  }
+  .stagger > :nth-child(n + 6) {
+    animation-delay: 300ms;
+  }
+
+  /* The brand mark's bars bounce once, like a voice, when the pointer reaches the logo. */
+  .brand-bar {
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+  .group\/brand:hover .brand-bar {
+    animation: voice 700ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+  .group\/brand:hover .brand-bar:nth-of-type(4) {
+    animation-delay: 70ms;
+  }
+  .group\/brand:hover .brand-bar:nth-of-type(5) {
+    animation-delay: 140ms;
+  }
+  @keyframes voice {
+    0%,
+    100% {
+      transform: scaleY(1);
+    }
+    40% {
+      transform: scaleY(0.45);
+    }
+    70% {
+      transform: scaleY(1.12);
+    }
+  }
+
+  /* The sign-in backdrop's light drifts slowly; the scene's cards float. Still for reduced motion. */
+  @media (prefers-reduced-motion: no-preference) {
+    .drift {
+      animation: drift 24s ease-in-out infinite alternate;
+    }
+    .drift-slow {
+      animation: drift 32s ease-in-out infinite alternate-reverse;
+    }
+    .bob {
+      animation: float 7s ease-in-out infinite;
+    }
+    .bob-late {
+      animation: float 8s ease-in-out 1.2s infinite;
+    }
+  }
+  @keyframes drift {
+    from {
+      transform: translate3d(0, 0, 0) scale(1);
+    }
+    to {
+      transform: translate3d(6%, 4%, 0) scale(1.12);
+    }
+  }
+  @keyframes float {
+    0%,
+    100% {
+      transform: translateY(0);
+    }
+    50% {
+      transform: translateY(-6px);
+    }
+  }
+}

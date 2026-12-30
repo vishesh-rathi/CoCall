@@ -1,10 +1,13 @@
+import secrets
 from uuid import uuid4
 
-from cocall.accounts import UserRepository
-from cocall.db import SessionFactory
-from cocall.meetings.model import MeetingStatus, Platform
-from cocall.meetings.repository import MeetingRepository
+from sqlalchemy import text
+
+from app.core.db import SessionFactory
+from app.meetings.model import MeetingStatus, Platform
+from app.meetings.repository import MeetingRepository
 from tests.conftest import create_meeting
+from tests.fakes.accounts import signed_in
 
 
 async def test_a_created_meeting_can_be_read_back(session_factory: SessionFactory) -> None:
@@ -54,8 +57,8 @@ async def test_meetings_involving_a_user_include_those_they_are_a_delegate_of(
     session_factory: SessionFactory,
 ) -> None:
     repository = MeetingRepository(session_factory)
-    delegate = await UserRepository(session_factory).sign_in(
-        email=f"{uuid4().hex[:12]}@example.com", name="Ravi"
+    delegate = await signed_in(
+        session_factory, email=f"{uuid4().hex[:12]}@{uuid4().hex[:12]}.example.com", name="Ravi"
     )
     shared = await create_meeting(session_factory)
     await create_meeting(session_factory)
@@ -65,3 +68,33 @@ async def test_meetings_involving_a_user_include_those_they_are_a_delegate_of(
 
     assert [m.id for m in involving] == [shared.id]
     assert involving[0].delegate_emails == frozenset({delegate.email})
+
+
+async def test_only_a_hash_of_the_ingest_and_voice_tokens_is_stored(
+    session_factory: SessionFactory,
+) -> None:
+    owner = await signed_in(
+        session_factory, email=f"{uuid4().hex[:12]}@{uuid4().hex[:12]}.example.com", name="Asha"
+    )
+    meetings = MeetingRepository(session_factory)
+    ingest_token, voice_token = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    created = await meetings.create(
+        owner_id=owner.id,
+        platform=Platform.GOOGLE_MEET,
+        url="https://meet.google.com/abc-defg-hij",
+        ingest_token=ingest_token,
+        voice_token=voice_token,
+    )
+
+    async with session_factory() as session:
+        row = (
+            await session.execute(
+                text("SELECT ingest_token_hash, voice_token_hash FROM meetings WHERE id = :id"),
+                {"id": created.id},
+            )
+        ).one()
+    assert ingest_token not in tuple(row)
+    assert voice_token not in tuple(row)
+    assert await meetings.by_ingest_token(ingest_token) == created
+    assert await meetings.by_voice_token(voice_token) == created
+    assert await meetings.by_ingest_token(row.ingest_token_hash) is None

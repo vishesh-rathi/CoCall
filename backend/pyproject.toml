@@ -13,10 +13,31 @@ dependencies = [
     "asyncpg>=0.30",
     "alembic>=1.14",
     "webrtcvad-wheels>=2.0.14",
-    "anthropic>=0.40",
     "python-docx>=1.1",
-    "authlib>=1.3",
-    "itsdangerous>=2.2",
+    "openai>=2",
+    "httpx2>=2.16",
+    "anyio>=4.6",
+    "starlette>=0.41",
+    "pydantic>=2.10",
+    "fpdf2>=2.9.0",
+    "uharfbuzz>=0.57.0",
+    "babel>=2.18.0",
+    "pyjwt[crypto]>=2.10",
+    "pypdf>=7.1.1",
+    "python-pptx>=1.0.2",
+    "openpyxl>=3.1.5",
+    "python-multipart>=0.0.34",
+    "boto3>=1.43.32",
+    "presidio-analyzer>=2.2.366",
+    "presidio-anonymizer>=2.2.366",
+    "defusedxml>=0.7.1",
+    "detect-secrets>=1.5.0",
+    "langfuse>=5",
+    "types-boto3[bedrock-agent,bedrock-agent-runtime,s3]>=1.44.15",
+    "botocore>=1.43.32",
+    "phonenumbers>=9",
+    "pillow>=11",
+    "spacy>=3.8",
 ]
 
 [dependency-groups]
@@ -27,6 +48,10 @@ dev = [
     "testcontainers[postgres]>=4.8",
     "ruff>=0.8",
     "pyright>=1.1.390",
+    "mutmut>=3.8.1",
+    "pytest-timeout>=2.4.0",
+    "import-linter>=2.17",
+    "hypothesis>=6.120",
 ]
 
 [build-system]
@@ -34,7 +59,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/cocall"]
+packages = ["app"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
@@ -43,6 +68,7 @@ asyncio_default_test_loop_scope = "session"
 testpaths = ["tests"]
 markers = ["live: hits real external services; needs API keys in .env (deselected by default)"]
 addopts = "-m 'not live'"
+timeout = 60
 
 [tool.ruff]
 line-length = 100
@@ -52,7 +78,233 @@ target-version = "py313"
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF", "ASYNC"]
 
 [tool.pyright]
-include = ["src", "tests"]
+include = ["app", "tests", "migrations", "evals"]
+venvPath = "."
+venv = ".venv"
 pythonVersion = "3.13"
 typeCheckingMode = "strict"
 reportMissingTypeStubs = false
+
+[tool.mutmut]
+# Mutation testing for deep, pure modules whose tests run in-process without Docker, so a full
+# run takes minutes: `uv run mutmut run` (or name mutants, e.g. "app.core.figures*"), then
+# `uv run mutmut results`. Accepted survivors are listed in tests/MUTATION.md. Not wired into
+# commits: run it before merging a change to one of these modules; keep "no new survivors".
+source_paths = ["app"]
+only_mutate = [
+    "app/core/figures.py",
+    "app/core/sentences.py",
+    "app/core/rate_limit.py",
+    "app/answers/guardrails.py",
+    "app/llm/guardrails.py",
+    "app/materials/safety.py",
+    "app/clerk/authenticator.py",
+    "app/meetings/access.py",
+    "app/meetings/disclosure.py",
+    "app/voice/floor.py",
+    "app/voice/phrases.py",
+    "app/voice/interruptions.py",
+    "app/voice/wake.py",
+    "app/voice/speakable.py",
+    "app/speech/detection.py",
+    "app/transcript/live.py",
+    "app/transcript/agent_name.py",
+    "app/verifier/judging.py",
+    "app/export/numbers.py",
+    "app/export/meaning.py",
+    "app/privacy/redaction.py",
+]
+also_copy = ["tests"]
+pytest_add_cli_args_test_selection = [
+    "tests/core/test_figures.py",
+    "tests/core/test_sentences.py",
+    "tests/core/test_rate_limit.py",
+    "tests/answers/test_guardrails.py",
+    "tests/llm/test_guardrails.py",
+    "tests/materials/test_safety.py",
+    "tests/clerk/test_authenticator.py",
+    "tests/meetings/test_access.py",
+    "tests/meetings/test_disclosure.py",
+    "tests/voice/test_floor.py",
+    "tests/voice/test_phrases.py",
+    "tests/voice/test_interruptions.py",
+    "tests/voice/test_wake.py",
+    "tests/voice/test_speakable.py",
+    "tests/voice/test_listening.py",
+    "tests/speech/test_detection.py",
+    "tests/transcript/test_live.py",
+    "tests/transcript/test_agent_name.py",
+    "tests/verifier/test_judging.py",
+    "tests/verifier/test_web.py",
+    "tests/export/test_numbers.py",
+    "tests/export/test_meaning.py",
+    "tests/privacy/test_redaction.py",
+]
+pytest_add_cli_args = ["-p", "no:cacheprovider", "--timeout=10"]
+
+# Dependency rules from docs/agents/architecture.md, checked by `uv run lint-imports` (./check.sh).
+[tool.importlinter]
+root_package = "app"
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "Nothing imports the composition root or the choice of vendors"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = [
+    "app.accounts", "app.answers", "app.api", "app.artifacts", "app.aws", "app.bridge", "app.clerk", "app.core",
+    "app.export", "app.ingest", "app.invocations", "app.llm", "app.materials", "app.meetings",
+    "app.privacy", "app.recall", "app.sarvam", "app.speech", "app.tinyfish", "app.transcript",
+    "app.verifier", "app.voice",
+]
+forbidden_modules = ["app.main", "app.providers"]
+
+[[tool.importlinter.contracts]]
+name = "core depends on nothing else in app"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = ["app.core"]
+forbidden_modules = [
+    "app.accounts", "app.answers", "app.api", "app.artifacts", "app.aws", "app.bridge", "app.clerk", "app.export",
+    "app.ingest", "app.invocations", "app.llm", "app.materials", "app.meetings", "app.privacy",
+    "app.recall", "app.sarvam", "app.speech", "app.tinyfish", "app.transcript", "app.verifier",
+    "app.voice",
+]
+
+[[tool.importlinter.contracts]]
+name = "privacy depends on nothing else in app but core"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = ["app.privacy"]
+forbidden_modules = [
+    "app.accounts", "app.answers", "app.api", "app.artifacts", "app.aws", "app.bridge", "app.clerk", "app.export",
+    "app.ingest", "app.invocations", "app.llm", "app.materials", "app.meetings", "app.recall",
+    "app.sarvam", "app.speech", "app.tinyfish", "app.transcript", "app.verifier", "app.voice",
+]
+
+[[tool.importlinter.contracts]]
+name = "Domain modules never reach the API layer"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = [
+    "app.accounts", "app.answers", "app.artifacts", "app.aws", "app.bridge", "app.clerk", "app.export", "app.ingest",
+    "app.invocations", "app.llm", "app.materials", "app.meetings", "app.privacy", "app.recall",
+    "app.sarvam", "app.speech", "app.tinyfish", "app.transcript", "app.verifier", "app.voice",
+]
+forbidden_modules = ["app.api"]
+
+[[tool.importlinter.contracts]]
+name = "Only app.providers names a vendor (ADR 0025)"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = [
+    "app.accounts", "app.answers", "app.api", "app.artifacts", "app.bridge", "app.core",
+    "app.export", "app.ingest", "app.invocations", "app.llm", "app.main", "app.materials",
+    "app.meetings", "app.privacy", "app.speech", "app.transcript", "app.verifier", "app.voice",
+]
+forbidden_modules = ["app.recall", "app.sarvam", "app.tinyfish", "app.aws", "app.clerk"]
+
+[[tool.importlinter.contracts]]
+name = "Vendors don't know each other"
+type = "independence"
+modules = ["app.recall", "app.sarvam", "app.tinyfish", "app.aws", "app.clerk"]
+
+[[tool.importlinter.contracts]]
+name = "Only the llm module talks to the OpenAI SDK"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = [
+    "app.accounts", "app.answers", "app.api", "app.artifacts", "app.aws", "app.bridge", "app.clerk", "app.core",
+    "app.export", "app.ingest", "app.invocations", "app.materials", "app.meetings", "app.privacy",
+    "app.recall", "app.sarvam", "app.speech", "app.tinyfish", "app.transcript", "app.verifier",
+    "app.voice",
+]
+forbidden_modules = ["openai"]
+
+[[tool.importlinter.contracts]]
+name = "Only the llm module talks to the Langfuse SDK"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = [
+    "app.accounts", "app.answers", "app.api", "app.artifacts", "app.aws", "app.bridge", "app.clerk", "app.core",
+    "app.export", "app.ingest", "app.invocations", "app.main", "app.materials", "app.meetings", "app.privacy",
+    "app.recall", "app.sarvam", "app.speech", "app.tinyfish", "app.transcript", "app.verifier",
+    "app.voice",
+]
+forbidden_modules = ["langfuse"]
+
+[[tool.importlinter.contracts]]
+name = "Only the aws module talks to the AWS SDK"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = [
+    "app.accounts", "app.answers", "app.api", "app.artifacts", "app.bridge", "app.clerk",
+    "app.core", "app.export", "app.ingest", "app.invocations", "app.llm", "app.main",
+    "app.materials", "app.meetings", "app.privacy", "app.recall", "app.sarvam", "app.speech",
+    "app.tinyfish", "app.transcript", "app.verifier", "app.voice",
+]
+forbidden_modules = ["boto3", "botocore"]
+
+[[tool.importlinter.contracts]]
+name = "Only the sarvam module opens websockets to a vendor"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = [
+    "app.accounts", "app.answers", "app.api", "app.artifacts", "app.aws", "app.bridge",
+    "app.clerk", "app.core", "app.export", "app.ingest", "app.invocations", "app.llm", "app.main",
+    "app.materials", "app.meetings", "app.privacy", "app.recall", "app.speech", "app.tinyfish",
+    "app.transcript", "app.verifier", "app.voice",
+]
+forbidden_modules = ["websockets"]
+
+[[tool.importlinter.contracts]]
+name = "Only the clerk module reads session tokens"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = [
+    "app.accounts", "app.answers", "app.api", "app.artifacts", "app.aws", "app.bridge",
+    "app.core", "app.export", "app.ingest", "app.invocations", "app.llm", "app.main",
+    "app.materials", "app.meetings", "app.privacy", "app.recall", "app.sarvam", "app.speech",
+    "app.tinyfish", "app.transcript", "app.verifier", "app.voice",
+]
+forbidden_modules = ["jwt"]
+
+[[tool.importlinter.contracts]]
+name = "The shared vocabulary depends on nothing"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = ["app.bridge", "app.transcript.model", "app.speech.model"]
+forbidden_modules = [
+    "app.accounts", "app.answers", "app.api", "app.artifacts", "app.aws", "app.clerk", "app.export", "app.ingest",
+    "app.invocations", "app.llm", "app.materials", "app.meetings", "app.privacy", "app.recall",
+    "app.sarvam", "app.tinyfish", "app.verifier", "app.voice",
+]
+
+[[tool.importlinter.contracts]]
+name = "Who knows whom: the seams main wires"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = ["app.ingest", "app.speech"]
+forbidden_modules = ["app.verifier", "app.invocations", "app.voice", "app.answers"]
+
+[[tool.importlinter.contracts]]
+name = "Answers and invocations stay off the Verifier and meetings"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = ["app.answers", "app.invocations", "app.voice"]
+forbidden_modules = ["app.verifier", "app.meetings", "app.ingest"]
+
+[[tool.importlinter.contracts]]
+name = "Models come only from the Gateway: nothing outside llm reaches its adapters or wrappers"
+type = "forbidden"
+allow_indirect_imports = true
+source_modules = [
+    "app.accounts", "app.answers", "app.api", "app.artifacts", "app.aws", "app.bridge", "app.clerk", "app.core",
+    "app.export", "app.ingest", "app.invocations", "app.main", "app.materials", "app.meetings", "app.privacy",
+    "app.recall", "app.sarvam", "app.speech", "app.tinyfish", "app.transcript", "app.verifier",
+    "app.voice",
+]
+forbidden_modules = [
+    "app.llm.openai_compatible", "app.llm.openrouter_decisions", "app.llm.providers", "app.llm.decisions", "app.llm.redaction", "app.llm.guardrails",
+    "app.llm.gateway",
+]

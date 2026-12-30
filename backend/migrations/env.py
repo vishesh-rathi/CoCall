@@ -4,7 +4,8 @@ from logging.config import fileConfig
 from alembic import context
 from sqlalchemy.engine import Connection
 
-from cocall.db import create_engine
+from app.core.config import get_settings
+from app.core.db import create_engine
 
 config = context.config
 
@@ -19,7 +20,7 @@ def _run_migrations(connection: Connection) -> None:
 
 
 async def _run_async_migrations() -> None:
-    engine = create_engine(config.get_main_option("sqlalchemy.url"))
+    engine = create_engine(config.get_main_option("sqlalchemy.url") or get_settings().database_url)
     async with engine.connect() as connection:
         await connection.run_sync(_run_migrations)
     await engine.dispose()

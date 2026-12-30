@@ -1,16 +1,18 @@
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
 
-from cocall.db import SessionFactory
-from cocall.transcript.model import MeetingId, Participant, Utterance
-from cocall.transcript.repository import TranscriptRepository, UnknownMeetingError
+from app.core.db import MeetingGoneError, SessionFactory
+from app.transcript.model import MeetingId, Participant, Utterance
+from app.transcript.repository import TranscriptRepository
 from tests.conftest import create_meeting
 
 CALL_START = datetime(2026, 11, 20, 10, 0, tzinfo=UTC)
 ASHA = Participant(key="100", name="Asha Rao")
 BEN = Participant(key="200", name="Ben Cole")
+COCALL = Participant(key="cocall-agent", name="CoCall")
 
 
 async def _new_meeting(session_factory: SessionFactory) -> MeetingId:
@@ -37,15 +39,34 @@ async def test_stored_utterances_reproduce_the_conversation(
     meeting_id = await _new_meeting(session_factory)
     repository = TranscriptRepository(session_factory)
     spoken = [
-        _utterance(meeting_id, ASHA, 0, "Haan, toh pricing pe baat karte hain."),
+        replace(
+            _utterance(meeting_id, ASHA, 0, "हाँ, तो pricing पे बात करते हैं।"),
+            code_mixed_text="Haan, to pricing pe baat karte hain.",
+        ),
         _utterance(meeting_id, BEN, 3, "Sure, what's the per-seat number?"),
     ]
 
     for utterance in spoken:
-        await repository.accept(utterance)
+        await repository.store(utterance)
 
     transcript = await repository.transcript(meeting_id)
     assert transcript.utterances == tuple(spoken)
+
+
+async def test_the_agents_own_utterances_are_read_back_as_the_agents(
+    session_factory: SessionFactory,
+) -> None:
+    meeting_id = await _new_meeting(session_factory)
+    repository = TranscriptRepository(session_factory)
+    question = _utterance(meeting_id, ASHA, 0, "Hey CoCall, what did we say about delivery?")
+    answer = replace(_utterance(meeting_id, COCALL, 4, "Delivery is in two weeks."), by_agent=True)
+
+    for utterance in (question, answer):
+        await repository.store(utterance)
+
+    transcript = await repository.transcript(meeting_id)
+    assert transcript.utterances == (question, answer)
+    assert [u.by_agent for u in transcript.utterances] == [False, True]
 
 
 async def test_utterances_arriving_out_of_order_are_ordered_by_start_time(
@@ -58,7 +79,7 @@ async def test_utterances_arriving_out_of_order_are_ordered_by_start_time(
     third = _utterance(meeting_id, ASHA, 5, "Great, let's start.")
 
     for utterance in (third, second, first):
-        await repository.accept(utterance)
+        await repository.store(utterance)
 
     transcript = await repository.transcript(meeting_id)
     assert transcript.utterances == (first, second, third)
@@ -71,8 +92,8 @@ async def test_transcript_holds_only_its_own_meetings_utterances(
     ours = await _new_meeting(session_factory)
     theirs = await _new_meeting(session_factory)
     our_utterance = _utterance(ours, ASHA, 0, "This is our call.")
-    await repository.accept(our_utterance)
-    await repository.accept(_utterance(theirs, ASHA, 0, "This is another call."))
+    await repository.store(our_utterance)
+    await repository.store(_utterance(theirs, ASHA, 0, "This is another call."))
 
     transcript = await repository.transcript(ours)
     assert transcript.utterances == (our_utterance,)
@@ -83,8 +104,8 @@ async def test_utterance_for_an_unknown_meeting_is_rejected(
 ) -> None:
     repository = TranscriptRepository(session_factory)
 
-    with pytest.raises(UnknownMeetingError):
-        await repository.accept(_utterance(uuid4(), ASHA, 0, "Hello?"))
+    with pytest.raises(MeetingGoneError):
+        await repository.store(_utterance(uuid4(), ASHA, 0, "Hello?"))
 
 
 async def test_storing_an_utterance_gives_it_the_id_it_is_read_back_with(

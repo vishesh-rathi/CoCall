@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1280, height=720">
+<meta name="referrer" content="no-referrer">
+<title>CoCall</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #1a1d24; overflow: hidden; }
+  body {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    font-family: "Helvetica Neue", Helvetica, Arial, "Liberation Sans", sans-serif;
+    color: #fff; user-select: none;
+  }
+  .title { display: flex; align-items: center; gap: 32px; }
+  .dot { width: 72px; height: 72px; border-radius: 50%; background: #e53935; flex: none; }
+  h1 { margin: 0; font-size: 128px; font-weight: 700; letter-spacing: -1px; line-height: 1; }
+  .brand { margin-top: 56px; font-size: 52px; color: #a3a8b8; }
+  .state {
+    margin-top: 40px; height: 44px; font-size: 34px; color: #d5d8e0;
+    display: flex; align-items: center; gap: 14px; transition: opacity 200ms ease;
+  }
+  .state .pulse { width: 14px; height: 14px; border-radius: 50%; background: #4caf50; display: none; }
+  body.listening .state .pulse,
+  body.thinking .state .pulse,
+  body.speaking .state .pulse { display: block; animation: pulse 1s ease-in-out infinite; }
+  body.speaking .state .pulse { background: #42a5f5; }
+  body.thinking .state .pulse { background: #ffb300; }
+  body.muted .state { color: #8a8f9e; }
+  @keyframes pulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+</style>
+</head>
+<body class="idle">
+  <div class="title"><div class="dot"></div><h1>Transcribing</h1></div>
+  <div class="brand">CoCall</div>
+  <div class="state"><span class="pulse"></span><span id="state-text"></span></div>
+<script>
+"use strict";
+// Plays what the backend streams and obeys its control messages; decides nothing (ADR 0015).
+// Binary frames: 4-byte big-endian segment number, then 16 kHz mono s16le PCM.
+
+const SAMPLE_RATE = 16000;
+const STATE_TEXT = {
+  idle: 'Say "Hey CoCall" to ask',
+  listening: "Listening…",
+  thinking: "Thinking…",
+  speaking: "Speaking…",
+  muted: "Voice paused by the host's team",
+};
+
+const WORKLET = `
+const JITTER_SAMPLES = ${Math.round(0.12 * SAMPLE_RATE)};
+const FADE = 1 - Math.exp(-1 / (0.0045 * sampleRate));  // ~30 ms to silence
+const DUCK_GAIN = 0.3;
+const SILENT = 0.001;
+
+class Player extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.queue = [];          // [{segment, samples, offset}]
+    this.buffered = 0;
+    this.waiting = true;      // gathering a jitter buffer before starting
+    this.waited = 0;          // samples spent waiting with something buffered
+    this.gain = 1;
+    this.target = 1;
+    this.stopping = false;    // fading out, then drop everything
+    this.paused = false;
+    this.pauseReported = false;
+    this.played = new Map();  // segment -> samples played
+    this.current = null;
+    this.history = [];        // chunks of the current segment already played, for a rewind
+    this.port.onmessage = (event) => this.command(event.data);
+  }
+
+  command(message) {
+    switch (message.type) {
+      case "pcm":
+        this.queue.push({ segment: message.segment, samples: message.samples, offset: 0 });
+        this.buffered += message.samples.length;
+        if (this.stopping) { this.stopping = false; this.target = this.paused ? 0 : 1; }
+        break;
+      case "stop":
+        // Nothing audible to fade: drop it all now.
+        if (this.waiting || this.gain < SILENT) this.dropAll();
+        else { this.stopping = true; this.target = 0; }
+        break;
+      case "pause":
+        this.paused = true; this.target = 0;
+        this.pauseReported = this.waiting || this.gain < SILENT;
+        if (this.pauseReported) this.reportPaused();
+        break;
+      case "resume":
+        if (this.paused) this.rewind();
+        this.paused = false; this.target = 1; break;
+      case "duck": if (!this.paused && !this.stopping) this.target = DUCK_GAIN; break;
+      case "unduck": if (!this.paused && !this.stopping) this.target = 1; break;
+    }
+  }
+
+  report(type, segment, extra) {
+    this.port.postMessage(Object.assign({ type, segment }, extra || {}));
+  }
+
+  reportDrained(segment) {
+    // How much of the segment has been heard so far: the backend knows how much it sent.
+    this.report("drained", segment, { samples: this.played.get(segment) || 0 });
+  }
+
+  reportPaused() {
+    const samples = this.current === null ? null : (this.played.get(this.current) || 0);
+    this.report("paused", this.current, { samples });
+  }
+
+  rewind() {
+    // Go on from the start of the sentence that was cut: put back what of it was played.
+    const head = this.queue[0];
+    if (this.current === null || !head || head.segment !== this.current) {
+      this.history = [];
+      return;
+    }
+    let restored = head.offset;
+    head.offset = 0;
+    for (const chunk of this.history) { restored += chunk.samples.length; chunk.offset = 0; }
+    this.queue = this.history.concat(this.queue);
+    this.history = [];
+    this.buffered += restored;
+    this.played.set(this.current, 0);
+  }
+
+  dropAll() {
+    const samples = this.current === null ? null : (this.played.get(this.current) || 0);
+    this.report("stopped", this.current, { samples });
+    this.queue = []; this.history = []; this.buffered = 0; this.current = null; this.played.clear();
+    this.waiting = true; this.waited = 0; this.stopping = false; this.paused = false;
+    this.gain = 0; this.target = 1;
+  }
+
+  process(_inputs, outputs) {
+    const out = outputs[0][0];
+    if (this.waiting) {
+      // Start once a jitter buffer is gathered, or once a clip shorter than that has waited.
+      if (this.buffered > 0) this.waited += out.length;
+      if (this.buffered < JITTER_SAMPLES && this.waited < JITTER_SAMPLES) {
+        out.fill(0);
+        return true;
+      }
+      this.waiting = false;
+      this.waited = 0;
+    }
+    for (let i = 0; i < out.length; i++) {
+      this.gain += (this.target - this.gain) * FADE;
+      if (this.stopping && this.gain < SILENT) { this.dropAll(); out.fill(0, i); return true; }
+      if (this.paused && this.gain < SILENT) {
+        if (!this.pauseReported) { this.pauseReported = true; this.reportPaused(); }
+        out.fill(0, i);
+        return true;
+      }
+      const head = this.queue[0];
+      if (!head) {
+        if (this.current !== null) { this.reportDrained(this.current); this.current = null; }
+        this.waiting = true;
+        out.fill(0, i);
+        return true;
+      }
+      if (head.segment !== this.current) {
+        if (this.current !== null) this.reportDrained(this.current);
+        this.current = head.segment;
+        this.history = [];
+        this.report("playing", head.segment);
+      }
+      out[i] = head.samples[head.offset++] * this.gain;
+      this.buffered--;
+      this.played.set(head.segment, (this.played.get(head.segment) || 0) + 1);
+      if (head.offset >= head.samples.length) this.history.push(this.queue.shift());
+    }
+    return true;
+  }
+}
+registerProcessor("cocall-player", Player);
+`;
+
+let context = null;
+let player = null;
+let socket = null;
+let retryMs = 500;
+
+function showState(state) {
+  document.body.className = state in STATE_TEXT ? state : "idle";
+  document.getElementById("state-text").textContent = STATE_TEXT[document.body.className];
+}
+
+async function startAudio() {
+  context = new AudioContext({ sampleRate: SAMPLE_RATE, latencyHint: "interactive" });
+  const module = URL.createObjectURL(new Blob([WORKLET], { type: "application/javascript" }));
+  await context.audioWorklet.addModule(module);
+  player = new AudioWorkletNode(context, "cocall-player", { outputChannelCount: [1] });
+  player.connect(context.destination);
+  player.port.onmessage = (event) => send(event.data);
+  await context.resume();
+}
+
+function chime() {
+  // Two soft rising notes: "I'm listening".
+  const now = context.currentTime;
+  [[660, 0], [880, 0.09]].forEach(([hz, at]) => {
+    const tone = context.createOscillator();
+    const level = context.createGain();
+    tone.frequency.value = hz;
+    level.gain.setValueAtTime(0, now + at);
+    level.gain.linearRampToValueAtTime(0.18, now + at + 0.015);
+    level.gain.exponentialRampToValueAtTime(0.0001, now + at + 0.16);
+    tone.connect(level).connect(context.destination);
+    tone.start(now + at);
+    tone.stop(now + at + 0.18);
+  });
+}
+
+function send(report) {
+  if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(report));
+}
+
+function onPcm(buffer) {
+  const view = new DataView(buffer);
+  const segment = view.getUint32(0, false);
+  const count = (buffer.byteLength - 4) >> 1;
+  const samples = new Float32Array(count);
+  for (let i = 0; i < count; i++) samples[i] = view.getInt16(4 + 2 * i, true) / 32768;
+  player.port.postMessage({ type: "pcm", segment, samples }, [samples.buffer]);
+}
+
+function onControl(message) {
+  if (message.type === "state") { showState(message.state); return; }
+  if (message.type === "chime") { chime(); return; }
+  player.port.postMessage({ type: message.type });
+}
+
+function socketUrl() {
+  const page = new URL(window.location.href);
+  page.protocol = page.protocol === "https:" ? "wss:" : "ws:";
+  page.pathname = page.pathname.replace(/\/+$/, "") + "/ws";
+  page.search = ""; page.hash = "";
+  return page.toString();
+}
+
+function connect() {
+  socket = new WebSocket(socketUrl());
+  socket.binaryType = "arraybuffer";
+  socket.onopen = () => { retryMs = 500; send({ type: "ready" }); };
+  socket.onmessage = (event) => {
+    if (typeof event.data === "string") {
+      try { onControl(JSON.parse(event.data)); } catch (_error) { /* not ours */ }
+    } else {
+      onPcm(event.data);
+    }
+  };
+  socket.onclose = (event) => {
+    player.port.postMessage({ type: "stop" });
+    if (event.code === 1008 || event.code === 4001) { showState("idle"); return; }  // meeting over, unknown, or another page took over
+    setTimeout(connect, retryMs);
+    retryMs = Math.min(retryMs * 2, 5000);
+  };
+}
+
+showState("idle");
+startAudio().then(connect);
+</script>
+</body>
+</html>

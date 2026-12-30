@@ -1,0 +1,6 @@
+.next/
+next-env.d.ts
+*.tsbuildinfo
+reports/
+.stryker-tmp/
+.next-preview/

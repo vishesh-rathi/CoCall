@@ -1,11 +1,13 @@
 """Live probes against real Sarvam. Run with `uv run pytest -m live -s` and SARVAM_API_KEY set."""
 
 import asyncio
+from dataclasses import replace
 
 import pytest
 
-from cocall.config import Settings
-from cocall.speech.sarvam import Final, PoolTiming, SarvamPool
+from app.core.config import Settings
+from app.sarvam.stt import SARVAM_STT_URL, SarvamPool
+from app.speech.recognition import Final, StreamTiming
 
 pytestmark = [pytest.mark.live, pytest.mark.asyncio(loop_scope="session")]
 
@@ -19,7 +21,7 @@ async def test_whether_streamed_silence_is_billed() -> None:
     api_key = settings.sarvam_api_key.get_secret_value()
     if not api_key:
         pytest.skip("SARVAM_API_KEY is not configured")
-    pool = SarvamPool(settings.sarvam_stt_ws_url, api_key, 1, PoolTiming(0.3, 0.5, 3))
+    pool = SarvamPool(SARVAM_STT_URL, api_key, 1, replace(StreamTiming(), max_open_attempts=3))
 
     async def ignore(_: Final) -> None:
         return None

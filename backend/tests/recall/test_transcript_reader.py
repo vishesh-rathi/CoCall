@@ -3,8 +3,8 @@ from uuid import uuid4
 
 import pytest
 
-from cocall.recall import RecallPayloadError, RecallTranscriptReader
-from cocall.transcript.model import Participant, Utterance
+from app.recall import RecallPayloadError, RecallTranscriptReader
+from app.transcript.model import Participant, Utterance
 from tests.recall.packets import audio_packet, speech_on_packet, transcript_packet
 
 MEETING_ID = uuid4()

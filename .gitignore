@@ -12,3 +12,6 @@ node_modules/
 coverage/
 *.log
 .claude/worktrees/
+logs/
+backend/mutants/
+.scratch/mvp/samples/deck-preview/

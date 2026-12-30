@@ -7,8 +7,8 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from cocall.speech.model import AudioChunk
-from cocall.transcript.model import Participant
+from app.speech.model import AudioChunk
+from app.transcript.model import Participant
 
 MEETING_START = datetime(2026, 11, 20, 10, 0, tzinfo=UTC)
 CHUNK_MS = 20

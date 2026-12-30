@@ -1,9 +1,11 @@
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from cocall.accounts import User
-from cocall.meetings.access import Role, can_manage, can_view, role_of
-from cocall.meetings.model import Meeting, MeetingStatus, Platform
+import pytest
+
+from app.accounts import User
+from app.meetings.access import Role, can_manage, can_view, role_of
+from app.meetings.model import Meeting, MeetingStatus, Platform
 
 OWNER = User(id=uuid4(), email="asha@example.com", name="Asha")
 DELEGATE = User(id=uuid4(), email="Ravi@Example.com", name="Ravi")
@@ -25,24 +27,15 @@ def a_meeting(*, delegate_emails: frozenset[str] = frozenset()) -> Meeting:
     )
 
 
-def test_the_owner_can_view_their_meeting() -> None:
-    assert can_view(OWNER, a_meeting())
-
-
-def test_a_delegate_can_view_the_meeting_whatever_the_case_of_their_email() -> None:
-    assert can_view(DELEGATE, a_meeting(delegate_emails=frozenset({"ravi@example.com"})))
-
-
-def test_anyone_else_cannot_view_the_meeting() -> None:
-    assert not can_view(STRANGER, a_meeting(delegate_emails=frozenset({"ravi@example.com"})))
-
-
-def test_only_the_owner_can_manage_the_meeting() -> None:
+@pytest.mark.parametrize(
+    ("user", "view", "manage"),
+    [(OWNER, True, True), (DELEGATE, True, False), (STRANGER, False, False)],
+)
+def test_who_may_view_and_manage_the_meeting(user: User, view: bool, manage: bool) -> None:
+    # The Delegate signs in as Ravi@Example.com: emails match whatever their case.
     meeting = a_meeting(delegate_emails=frozenset({"ravi@example.com"}))
 
-    assert can_manage(OWNER, meeting)
-    assert not can_manage(DELEGATE, meeting)
-    assert not can_manage(STRANGER, meeting)
+    assert (can_view(user, meeting), can_manage(user, meeting)) == (view, manage)
 
 
 def test_each_person_s_role_in_the_meeting() -> None:

@@ -1,64 +1,21 @@
-import json
-from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
-from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
-import httpx
-import httpx2
 import pytest
 import respx
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
-from cocall.db import SessionFactory
-from cocall.transcript.model import Participant, Utterance
-from cocall.transcript.repository import TranscriptRepository
-from tests.api.conftest import RECALL_BASE, sign_in
+from app.core.db import SessionFactory
+from app.transcript.model import Participant, Utterance
+from app.transcript.repository import TranscriptRepository
+from tests.api.conftest import MEET, RECALL_BASE, add_delegate, an_email, owner_joins, sign_in
+from tests.fakes.recall import FakeBots
 from tests.recall.packets import audio_packet
-
-MEET = "https://meet.google.com/abc-defg-hij"
-
-
-def an_email() -> str:
-    return f"{uuid4().hex[:12]}@example.com"
-
-
-@pytest.fixture
-def recall() -> Iterator[respx.MockRouter]:
-    """Recall, with every bot in the call; routes[1] is leaving and routes[2] its status."""
-    with respx.mock(base_url=RECALL_BASE, assert_all_called=False) as router:
-        router.post("/bot/").mock(side_effect=a_new_bot)
-        router.post(path__regex=r"/bot/[^/]+/leave_call/$").respond(200, json={})
-        router.get(path__regex=r"/bot/[^/]+/$").mock(side_effect=bot_reporting("in_call_recording"))
-        yield router
-
-
-def a_new_bot(_request: httpx.Request) -> httpx.Response:
-    return httpx.Response(201, json={"id": str(uuid4()), "status_changes": []})
-
-
-def bot_reporting(*codes: str) -> Callable[[httpx.Request], httpx.Response]:
-    def report(_request: httpx.Request) -> httpx.Response:
-        changes = [{"code": code, "sub_code": None} for code in codes]
-        return httpx.Response(200, json={"id": str(uuid4()), "status_changes": changes})
-
-    return report
-
-
-def owner_joins(client: TestClient) -> dict[str, Any]:
-    sign_in(client, an_email(), name="Asha")
-    response = client.post("/api/meetings", json={"url": MEET})
-    assert response.status_code == 201, response.text
-    return response.json()
-
-
-def add_delegate(client: TestClient, meeting_id: str, email: str) -> httpx2.Response:
-    return client.post(f"/api/meetings/{meeting_id}/delegates", json={"email": email})
 
 
 def test_a_delegate_sees_the_meeting_the_owner_shared(
-    client: TestClient, recall: respx.MockRouter
+    client: TestClient, bots_in_call: FakeBots
 ) -> None:
     meeting = owner_joins(client)
     ravi = an_email()
@@ -76,7 +33,7 @@ def test_a_delegate_sees_the_meeting_the_owner_shared(
 
 
 def test_a_removed_delegate_no_longer_sees_the_meeting(
-    client: TestClient, recall: respx.MockRouter
+    client: TestClient, bots_in_call: FakeBots
 ) -> None:
     meeting = owner_joins(client)
     ravi = an_email()
@@ -92,7 +49,7 @@ def test_a_removed_delegate_no_longer_sees_the_meeting(
 
 
 def test_a_delegate_cannot_manage_delegates_or_delete_the_meeting(
-    client: TestClient, recall: respx.MockRouter
+    client: TestClient, bots_in_call: FakeBots
 ) -> None:
     meeting = owner_joins(client)
     ravi = an_email()
@@ -105,20 +62,41 @@ def test_a_delegate_cannot_manage_delegates_or_delete_the_meeting(
     assert client.get(f"/api/meetings/{meeting['id']}").json()["delegates"] == [ravi]
 
 
-def test_a_stranger_cannot_tell_the_meeting_exists(
-    client: TestClient, recall: respx.MockRouter
+@pytest.mark.parametrize("email", ["not an email", "a@b", f"{'x' * 320}@example.com"])
+def test_a_delegate_email_must_look_like_one(
+    client: TestClient, bots_in_call: FakeBots, email: str
 ) -> None:
     meeting = owner_joins(client)
-    sign_in(client, an_email(), name="Mallory")
 
-    assert add_delegate(client, meeting["id"], an_email()).status_code == 404
-    assert client.delete(f"/api/meetings/{meeting['id']}").status_code == 404
+    response = add_delegate(client, meeting["id"], email)
+
+    assert response.status_code == 422
+    assert response.json() == {
+        "detail": "That doesn't look like an email address. Please check it and try again."
+    }
 
 
-def test_a_delegate_email_must_look_like_one(client: TestClient, recall: respx.MockRouter) -> None:
+def test_delegate_emails_are_matched_regardless_of_case_and_spacing(
+    client: TestClient, bots_in_call: FakeBots
+) -> None:
+    meeting = owner_joins(client)
+    ravi = an_email()
+
+    shared = add_delegate(client, meeting["id"], f"  {ravi.upper()} ").json()
+    assert shared["delegates"] == [ravi]
+
+    removed = client.delete(f"/api/meetings/{meeting['id']}/delegates/{ravi.upper()}")
+    assert removed.json()["delegates"] == []
+
+
+def test_removing_a_delegate_checks_the_email_too(
+    client: TestClient, bots_in_call: FakeBots
+) -> None:
     meeting = owner_joins(client)
 
-    assert add_delegate(client, meeting["id"], "not an email").status_code == 422
+    response = client.delete(f"/api/meetings/{meeting['id']}/delegates/not-an-email")
+
+    assert response.status_code == 422
 
 
 async def _rows_for(session_factory: SessionFactory, meeting_id: UUID) -> dict[str, int]:
@@ -134,7 +112,7 @@ async def _rows_for(session_factory: SessionFactory, meeting_id: UUID) -> dict[s
 
 async def _store_utterance(session_factory: SessionFactory, meeting_id: UUID) -> None:
     start = datetime(2026, 11, 20, 10, 0, tzinfo=UTC)
-    await TranscriptRepository(session_factory).accept(
+    await TranscriptRepository(session_factory).store(
         Utterance(
             meeting_id=meeting_id,
             participant=Participant(key="100", name="Asha"),
@@ -146,8 +124,38 @@ async def _store_utterance(session_factory: SessionFactory, meeting_id: UUID) ->
     )
 
 
-async def test_deleting_a_meeting_removes_every_row_belonging_to_it(
-    client: TestClient, recall: respx.MockRouter, session_factory: SessionFactory
+async def test_a_deleted_meeting_is_hidden_at_once_and_its_owner_can_restore_it(
+    client: TestClient, bots_in_call: FakeBots, session_factory: SessionFactory
+) -> None:
+    meeting = owner_joins(client)
+    await _store_utterance(session_factory, UUID(meeting["id"]))
+
+    assert client.delete(f"/api/meetings/{meeting['id']}").status_code == 204
+
+    assert client.get(f"/api/meetings/{meeting['id']}").status_code == 404
+    assert client.get(f"/api/meetings/{meeting['id']}/transcript").status_code == 404
+    assert client.get("/api/meetings").json() == []
+    [trashed] = client.get("/api/meetings/trash").json()
+    assert trashed["id"] == meeting["id"] and trashed["purge_at"]
+    restored = client.post(f"/api/meetings/trash/{meeting['id']}/restore")
+    assert restored.status_code == 200
+    assert len(client.get(f"/api/meetings/{meeting['id']}/transcript").json()["utterances"]) == 1
+
+
+def test_only_the_owner_restores_a_meeting(client: TestClient, bots_in_call: FakeBots) -> None:
+    meeting = owner_joins(client)
+    delegate = an_email()
+    add_delegate(client, meeting["id"], delegate)
+    client.delete(f"/api/meetings/{meeting['id']}")
+
+    sign_in(client, delegate)
+
+    assert client.get("/api/meetings/trash").json() == []
+    assert client.post(f"/api/meetings/trash/{meeting['id']}/restore").status_code == 404
+
+
+async def test_deleting_a_meeting_permanently_removes_every_row_belonging_to_it(
+    client: TestClient, bots_in_call: FakeBots, session_factory: SessionFactory
 ) -> None:
     meeting = owner_joins(client)
     meeting_id = UUID(meeting["id"])
@@ -160,7 +168,7 @@ async def test_deleting_a_meeting_removes_every_row_belonging_to_it(
         "utterances": 1,
     }
 
-    response = client.delete(f"/api/meetings/{meeting['id']}")
+    response = client.delete(f"/api/meetings/{meeting['id']}?permanently=true")
 
     assert response.status_code == 204, response.text
     assert await _rows_for(session_factory, meeting_id) == {
@@ -172,44 +180,38 @@ async def test_deleting_a_meeting_removes_every_row_belonging_to_it(
     assert client.get(f"/api/meetings/{meeting['id']}").status_code == 404
 
 
-def ingest_path(recall: respx.MockRouter) -> str:
-    bot = json.loads(recall.routes[0].calls.last.request.content)
-    url: str = bot["recording_config"]["realtime_endpoints"][0]["url"]
-    return "/recall/realtime/" + url.rsplit("/", 1)[1]
-
-
 def test_deleting_a_meeting_the_agent_is_in_makes_it_leave_first(
-    client: TestClient, recall: respx.MockRouter
+    client: TestClient, bots_in_call: FakeBots
 ) -> None:
     meeting = owner_joins(client)
 
-    with client.websocket_connect(ingest_path(recall)) as ws:
+    with client.websocket_connect(bots_in_call.ingest_path()) as ws:
         ws.send_text(audio_packet())
         response = client.delete(f"/api/meetings/{meeting['id']}")
 
     assert response.status_code == 204
-    assert recall.routes[1].called
+    assert bots_in_call.left
     assert client.get(f"/api/meetings/{meeting['id']}").status_code == 404
 
 
 def test_deleting_a_meeting_the_agent_is_still_joining_asks_it_to_leave(
-    client: TestClient, recall: respx.MockRouter
+    client: TestClient, bots_in_call: FakeBots
 ) -> None:
     meeting = owner_joins(client)
-    recall.routes[2].mock(side_effect=bot_reporting("joining_call", "in_waiting_room"))
+    bots_in_call.codes_for_new_bots = ["joining_call", "in_waiting_room"]
 
     response = client.delete(f"/api/meetings/{meeting['id']}")
 
     assert response.status_code == 204
-    assert recall.routes[1].called
+    assert bots_in_call.left
 
 
 def test_a_joining_agent_that_cannot_be_reached_does_not_block_deletion(
-    client: TestClient, recall: respx.MockRouter
+    client: TestClient, bots_in_call: FakeBots
 ) -> None:
     meeting = owner_joins(client)
-    recall.routes[2].mock(side_effect=bot_reporting("joining_call"))
-    recall.routes[1].respond(400, text="bot is not in a call")
+    bots_in_call.codes_for_new_bots = ["joining_call"]
+    bots_in_call.leave_status = 400
 
     response = client.delete(f"/api/meetings/{meeting['id']}")
 
@@ -234,12 +236,12 @@ def test_deleting_a_meeting_the_agent_never_joined_leaves_recall_alone(
 
 
 def test_if_the_agent_cannot_be_made_to_leave_a_live_call_the_meeting_is_kept(
-    client: TestClient, recall: respx.MockRouter
+    client: TestClient, bots_in_call: FakeBots
 ) -> None:
     meeting = owner_joins(client)
-    recall.routes[1].respond(503, text="unavailable")
+    bots_in_call.leave_status = 503
 
-    with client.websocket_connect(ingest_path(recall)) as ws:
+    with client.websocket_connect(bots_in_call.ingest_path()) as ws:
         ws.send_text(audio_packet())
         response = client.delete(f"/api/meetings/{meeting['id']}")
         kept = client.get(f"/api/meetings/{meeting['id']}")
@@ -248,28 +250,67 @@ def test_if_the_agent_cannot_be_made_to_leave_a_live_call_the_meeting_is_kept(
     assert kept.json()["status"] == "in_call"
 
 
-def test_deleting_a_meeting_whose_agent_already_left_does_not_ask_it_to_leave(
-    client: TestClient, recall: respx.MockRouter
-) -> None:
-    meeting = owner_joins(client)
-    recall.routes[2].mock(side_effect=bot_reporting("joining_call", "in_call_recording", "done"))
-
-    response = client.delete(f"/api/meetings/{meeting['id']}")
-
-    assert response.status_code == 204
-    assert not recall.routes[1].called
-
-
 def test_if_recall_cannot_say_where_an_agent_in_the_call_is_the_meeting_is_kept(
-    client: TestClient, recall: respx.MockRouter
+    client: TestClient, bots_in_call: FakeBots
 ) -> None:
     meeting = owner_joins(client)
-    recall.routes[2].respond(503, text="unavailable")
+    bots_in_call.report_status = 503
 
-    with client.websocket_connect(ingest_path(recall)) as ws:
+    with client.websocket_connect(bots_in_call.ingest_path()) as ws:
         ws.send_text(audio_packet())
         response = client.delete(f"/api/meetings/{meeting['id']}")
         kept = client.get(f"/api/meetings/{meeting['id']}")
 
     assert response.status_code == 502
     assert kept.status_code == 200
+
+
+def test_only_the_owner_switches_web_checks(client: TestClient, bots_in_call: FakeBots) -> None:
+    meeting = owner_joins(client)
+    assert meeting["web_checks"] is True
+    delegate = an_email()
+    add_delegate(client, meeting["id"], delegate)
+
+    switched = client.patch(f"/api/meetings/{meeting['id']}", json={"web_checks": False})
+    sign_in(client, delegate)
+    refused = client.patch(f"/api/meetings/{meeting['id']}", json={"web_checks": True})
+
+    assert switched.json()["web_checks"] is False
+    assert refused.status_code == 403
+    assert client.get(f"/api/meetings/{meeting['id']}").json()["web_checks"] is False
+
+
+def test_the_owner_names_the_client_on_joining_and_changes_or_clears_it_later(
+    client: TestClient, bots_in_call: FakeBots
+) -> None:
+    meeting = owner_joins(client, client_name="  Bharat   Steel  ")
+    path = f"/api/meetings/{meeting['id']}"
+    delegate = an_email()
+    add_delegate(client, meeting["id"], delegate)
+
+    renamed = client.patch(path, json={"client_name": "Bharat Steel Ltd"})
+    web_checks_only = client.patch(path, json={"web_checks": False})
+    too_long = client.patch(path, json={"client_name": "x" * 201})
+    sign_in(client, delegate)
+    refused = client.patch(path, json={"client_name": "Someone else"})
+    seen_by_delegate = client.get(path).json()["client_name"]
+
+    assert meeting["client_name"] == "Bharat Steel"
+    assert renamed.json()["client_name"] == "Bharat Steel Ltd"
+    assert web_checks_only.json()["client_name"] == "Bharat Steel Ltd"
+    assert too_long.status_code == 422
+    assert "200 characters" in too_long.json()["detail"]
+    assert refused.status_code == 403
+    assert seen_by_delegate == "Bharat Steel Ltd"
+
+
+def test_an_empty_client_name_names_no_client(client: TestClient, bots_in_call: FakeBots) -> None:
+    meeting = owner_joins(client, client_name="   ")
+    path = f"/api/meetings/{meeting['id']}"
+    named = client.patch(path, json={"client_name": "Acme"})
+
+    cleared = client.patch(path, json={"client_name": ""})
+
+    assert meeting["client_name"] is None
+    assert named.json()["client_name"] == "Acme"
+    assert cleared.json()["client_name"] is None

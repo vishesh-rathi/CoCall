@@ -26,6 +26,8 @@ class Script:
     clip: bytes
     text: str
     language: str
+    guessed_as: str | None = None
+    """What it hears when left to detect the language, falling back on English unsure."""
 
 
 @dataclass
@@ -50,12 +52,23 @@ class FakeSarvam:
         self.max_concurrent = 0
         self.inactivity_timeout_s: float | None = None
         self.crash_once_after_bytes: int | None = None
+        self.garbled_before_finals = False
+        self.crash_at_first_speech_end = False
+        """Close (1011) on the first `speech_end`, without its final."""
+        self.answers_before_failing: int | None = None
+        """Close (1011) on every `speech_end` after this many were answered."""
+        self.withhold_finals = False
+        """Never answer `speech_end` with a final, keeping the stream open."""
         self._scripts: list[Script] = []
         self._rejections_left = 0
         self._open = 0
 
     def script(self, clip: bytes, text: str, language: str = "hi-IN") -> None:
         self._scripts.append(Script(clip, text, language))
+
+    def script_unrecognised(self, clip: bytes, text: str, language: str, *, guessed: str) -> None:
+        """Speech it transcribes as `text` only if told its `language`; `guessed` otherwise."""
+        self._scripts.append(Script(clip, text, language, guessed_as=guessed))
 
     def reject_next(self, count: int) -> None:
         self._rejections_left = count
@@ -123,7 +136,19 @@ class FakeSarvam:
                         return
                 case "speech_end":
                     assert current is not None
-                    await self._send_final(ws, len(conn.utterances) - 1, bytes(current))
+                    if self.crash_at_first_speech_end:
+                        self.crash_at_first_speech_end = False
+                        await ws.close(1011, "internal error")
+                        return
+                    if self.answers_before_failing is not None:
+                        if self.answers_before_failing == 0:
+                            await ws.close(1011, "internal error")
+                            return
+                        self.answers_before_failing -= 1
+                    if self.withhold_finals:
+                        current = None
+                        continue
+                    await self._send_final(ws, conn, bytes(current))
                     current = None
                 case "ping":
                     await _send(ws, {"event": "pong"})
@@ -140,8 +165,25 @@ class FakeSarvam:
         self.crash_once_after_bytes = None
         return True
 
-    async def _send_final(self, ws: ServerConnection, idx: int, audio: bytes) -> None:
+    async def _send_final(self, ws: ServerConnection, conn: FakeConnection, audio: bytes) -> None:
+        idx = len(conn.utterances) - 1
         script = next((s for s in self._scripts if s.clip in audio), None)
+        if self.garbled_before_finals:
+            await ws.send("{not json")
+            await _send(ws, {"event": "transcript.final", "text": "no index"})
+            await _send(ws, {"event": "transcript.final", "utterance_idx": "x", "text": "bad"})
+        if script and script.guessed_as and conn.query.get("language_code") != script.language:
+            await _send(
+                ws,
+                {
+                    "event": "transcript.final",
+                    "utterance_idx": idx,
+                    "text": script.guessed_as,
+                    "language": "en-IN",
+                    "language_confidence": None,
+                },
+            )
+            return
         await _send(
             ws,
             {

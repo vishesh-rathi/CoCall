@@ -2,7 +2,7 @@
 
 Status: ready-for-human
 Layer: L1
-Blocked by: 06, 07, 08
+Blocked by: 06, 07, 08, 11
 
 ## What
 
@@ -11,7 +11,7 @@ Use CoCall on 5 of your own real calls, at least one mostly in Hinglish. This is
 ## Acceptance
 
 - [ ] Every Utterance shows the right speaker on all 5 calls.
-- [ ] Each Clean Export can be followed without the recording.
+- [ ] Each exported Meeting Transcription can be followed without the recording.
 - [ ] Note Sarvam seconds versus meeting length, and the total cost per hour (Recall plus Sarvam plus export model).
 - [ ] Record pain points in Comments, to feed L2 planning.
 

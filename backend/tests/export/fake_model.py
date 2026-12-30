@@ -3,6 +3,8 @@ import re
 from collections.abc import Callable
 from typing import Any
 
+from pydantic import BaseModel
+
 FILLERS = re.compile(r"\b(?:um+|uh+|matlab|you know),?\s*", re.IGNORECASE)
 
 
@@ -11,9 +13,9 @@ def drop_fillers(text: str) -> str:
 
 
 class FakeCleaningModel:
-    """Stands in for the model: answers the Clean Export prompt's JSON turns with `clean` applied.
+    """Stands in for the model: answers each Utterance in the prompt with `clean` applied.
 
-    It reads the turns as the last JSON array in the prompt, as a real model would read them.
+    It reads the Utterances as the last JSON array in the prompt, as a real model would.
     """
 
     def __init__(
@@ -24,20 +26,28 @@ class FakeCleaningModel:
         self.clean = clean
         self.translate = translate
         self.prompts: list[str] = []
-        self.max_output_tokens: list[int] = []
 
-    async def complete(self, *, system: str, prompt: str, max_output_tokens: int) -> str:
+    async def answer[T: BaseModel](
+        self,
+        *,
+        task: str,
+        system: str,
+        prompt: str,
+        schema: type[T],
+        max_output_tokens: int,
+        context: str | None = None,
+    ) -> T:
         self.prompts.append(prompt)
-        self.max_output_tokens.append(max_output_tokens)
-        wants_translation = "translation" in system
-        answer: list[dict[str, Any]] = []
-        for turn in turns_in(prompt):
-            cleaned: dict[str, Any] = {"index": turn["index"], "text": self.clean(turn["text"])}
-            if wants_translation:
-                cleaned["translation"] = self.translate(cleaned["text"])
-            answer.append(cleaned)
-        return json.dumps(answer)
+        wants_translation = "English translation" in system
+        entries: list[dict[str, Any]] = []
+        for utterance in utterances_in(prompt):
+            texts = [self.clean(text) for text in utterance["texts"]]
+            translation = self.translate(texts[0]) if wants_translation else None
+            entries.append(
+                {"index": utterance["index"], "texts": texts, "translation": translation}
+            )
+        return schema.model_validate({"entries": entries})
 
 
-def turns_in(prompt: str) -> list[dict[str, Any]]:
+def utterances_in(prompt: str) -> list[dict[str, Any]]:
     return json.loads(prompt[prompt.rindex("\n[") :])

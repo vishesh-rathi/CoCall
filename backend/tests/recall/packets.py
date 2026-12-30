@@ -97,3 +97,24 @@ def speech_on_packet(
         },
     }
     return json.dumps(message)
+
+
+def chat_packet(
+    text: str, *, participant_id: int = 200, name: str | None = "Ben", to: str = "everyone"
+) -> str:
+    """A `participant_events.chat_message` message shaped as in Recall's chat docs."""
+    message: dict[str, Any] = {
+        "event": "participant_events.chat_message",
+        "data": {
+            "data": {
+                "participant": _participant(participant_id, name),
+                "timestamp": {"absolute": "2026-11-20T10:16:02.000Z", "relative": 44.0},
+                "data": {"text": text, "to": to},
+            },
+            "realtime_endpoint": {"id": "re-1", "metadata": {}},
+            "participant_events": {"id": "pe-1", "metadata": {}},
+            "recording": {"id": "rec-1", "metadata": {}},
+            "bot": {"id": "bot-1", "metadata": {}},
+        },
+    }
+    return json.dumps(message)

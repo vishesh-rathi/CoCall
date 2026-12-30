@@ -1,0 +1,63 @@
+{"id": "a-001", "language": "en", "text": "CoCall what did Meera say about the launch date", "label": "to_agent"}
+{"id": "a-002", "language": "en", "text": "CoCall summarise the last ten minutes", "label": "to_agent"}
+{"id": "a-003", "language": "en", "text": "Co call are you there", "label": "to_agent"}
+{"id": "a-004", "language": "en", "text": "CoCall please note this down for me", "label": "to_agent"}
+{"id": "a-005", "language": "en", "text": "CoCall who's joining tomorrow", "label": "to_agent"}
+{"id": "a-006", "language": "en", "text": "CoCall good morning", "label": "to_agent"}
+{"id": "a-007", "language": "en", "text": "CoCall repeat that", "label": "to_agent"}
+{"id": "a-008", "language": "en", "text": "Call what is the discount we agreed on", "label": "to_agent"}
+{"id": "a-009", "language": "hi", "text": "कोकॉल आज की मीटिंग में क्या तय हुआ", "label": "to_agent"}
+{"id": "a-010", "language": "hi", "text": "को कॉल ज़रा बताओ कि डिलीवरी कब है", "label": "to_agent"}
+{"id": "a-011", "language": "hi", "text": "कोकॉल तुम मुझे सुन पा रहे हो", "label": "to_agent"}
+{"id": "a-012", "language": "hi", "text": "कॉल क्या तुम हिंदी बोल सकते हो", "label": "to_agent"}
+{"id": "a-013", "language": "hi", "text": "कोकॉल सबको नमस्ते बोलो", "label": "to_agent"}
+{"id": "a-014", "language": "hi-latin", "text": "CoCall budget kitna bola tha unhone", "label": "to_agent"}
+{"id": "a-015", "language": "hi-latin", "text": "CoCall zara RBI ka repo rate check karo", "label": "to_agent"}
+{"id": "a-016", "language": "hi-latin", "text": "CoCall kaise ho", "label": "to_agent"}
+{"id": "a-017", "language": "hi-latin", "text": "CoCall agla step kya hai", "label": "to_agent"}
+{"id": "a-018", "language": "gu", "text": "કોકોલ તું મને સાંભળી શકે છે", "label": "to_agent"}
+{"id": "a-019", "language": "gu", "text": "કોકોલ આજે શું નક્કી થયું", "label": "to_agent"}
+{"id": "a-020", "language": "gu", "text": "કોકોલ જરા કિંમત જણાવ", "label": "to_agent"}
+{"id": "a-021", "language": "mr", "text": "कोकॉल आपण काय ठरवलं ते सांग", "label": "to_agent"}
+{"id": "a-022", "language": "mr", "text": "कोकॉल तुला ऐकू येतंय का", "label": "to_agent"}
+{"id": "a-023", "language": "bn", "text": "কোকল আজ কী ঠিক হলো বলো", "label": "to_agent"}
+{"id": "a-024", "language": "bn", "text": "কোকল তুমি কি আমাকে শুনতে পাচ্ছ", "label": "to_agent"}
+{"id": "a-025", "language": "ta", "text": "கோகால் விலை என்ன சொல்லு", "label": "to_agent"}
+{"id": "a-026", "language": "ta", "text": "கோகால் நான் பேசுவது கேட்கிறதா", "label": "to_agent"}
+{"id": "a-027", "language": "te", "text": "కోకాల్ ధర ఎంత చెప్పు", "label": "to_agent"}
+{"id": "a-028", "language": "te", "text": "కోకాల్ నేను మాట్లాడేది వినిపిస్తుందా", "label": "to_agent"}
+{"id": "a-029", "language": "kn", "text": "ಕೋಕಾಲ್ ಬೆಲೆ ಎಷ್ಟು ಹೇಳು", "label": "to_agent"}
+{"id": "a-030", "language": "ml", "text": "കോകാൾ വില എത്രയാണെന്ന് പറയൂ", "label": "to_agent"}
+{"id": "a-031", "language": "pa", "text": "ਕੋਕਾਲ ਮੈਨੂੰ ਦੱਸ ਕੀ ਫੈਸਲਾ ਹੋਇਆ", "label": "to_agent"}
+{"id": "a-032", "language": "en", "text": "CoCall joined the meeting a minute late", "label": "about"}
+{"id": "a-033", "language": "en", "text": "CoCall takes the notes so we don't have to", "label": "about"}
+{"id": "a-034", "language": "en", "text": "CoCall was quite slow yesterday", "label": "about"}
+{"id": "a-035", "language": "en", "text": "CoCall will send everyone the transcript later", "label": "about"}
+{"id": "a-036", "language": "en", "text": "CoCall costs about forty dollars a month", "label": "about"}
+{"id": "a-037", "language": "en", "text": "CoCall is the assistant I told you about", "label": "about"}
+{"id": "a-038", "language": "en", "text": "Call me after lunch please", "label": "about"}
+{"id": "a-039", "language": "en", "text": "Call quality is bad today", "label": "about"}
+{"id": "a-040", "language": "en", "text": "Call got disconnected sorry", "label": "about"}
+{"id": "a-041", "language": "en", "text": "CoCall and the other tools are both approved", "label": "about"}
+{"id": "a-042", "language": "hi", "text": "कोकॉल ने कल सारे नोट्स लिख दिए थे", "label": "about"}
+{"id": "a-043", "language": "hi", "text": "कोकॉल हमारी मीटिंग रिकॉर्ड करता है", "label": "about"}
+{"id": "a-044", "language": "hi", "text": "कोकॉल बहुत अच्छा टूल है", "label": "about"}
+{"id": "a-045", "language": "hi", "text": "कॉल कट गई थी मेरी", "label": "about"}
+{"id": "a-046", "language": "hi", "text": "कॉल शाम को रखते हैं", "label": "about"}
+{"id": "a-047", "language": "hi", "text": "कोकॉल को मैंने इनवाइट किया है", "label": "about"}
+{"id": "a-048", "language": "hi-latin", "text": "CoCall se hum notes lete hain", "label": "about"}
+{"id": "a-049", "language": "hi-latin", "text": "CoCall ka demo kal client ko dikhaya tha", "label": "about"}
+{"id": "a-050", "language": "hi-latin", "text": "Call ke baad main mail bhej dunga", "label": "about"}
+{"id": "a-051", "language": "hi-latin", "text": "CoCall thoda slow chal raha hai aaj", "label": "about"}
+{"id": "a-052", "language": "gu", "text": "કોકોલ આપણી મીટિંગની નોંધ લે છે", "label": "about"}
+{"id": "a-053", "language": "gu", "text": "કોકોલ સારું ટૂલ છે", "label": "about"}
+{"id": "a-054", "language": "gu", "text": "કોલ કપાઈ ગયો હતો", "label": "about"}
+{"id": "a-055", "language": "mr", "text": "कोकॉल नोट्स घेतो आपल्यासाठी", "label": "about"}
+{"id": "a-056", "language": "mr", "text": "कॉल नंतर मी मेल पाठवतो", "label": "about"}
+{"id": "a-057", "language": "bn", "text": "কোকল আমাদের নোট লেখে", "label": "about"}
+{"id": "a-058", "language": "bn", "text": "কল কেটে গিয়েছিল", "label": "about"}
+{"id": "a-059", "language": "ta", "text": "கோகால் நல்ல கருவி", "label": "about"}
+{"id": "a-060", "language": "te", "text": "కోకాల్ మన నోట్స్ రాస్తుంది", "label": "about"}
+{"id": "a-061", "language": "kn", "text": "ಕೋಕಾಲ್ ನಮ್ಮ ಟಿಪ್ಪಣಿ ಬರೆಯುತ್ತದೆ", "label": "about"}
+{"id": "a-062", "language": "ml", "text": "കോകാൾ നല്ല ഒരു ടൂൾ ആണ്", "label": "about"}
+{"id": "a-063", "language": "pa", "text": "ਕੋਕਾਲ ਸਾਡੇ ਨੋਟਸ ਲਿਖਦਾ ਹੈ", "label": "about"}
