@@ -29,7 +29,7 @@ from app.core.config import Settings
 from app.sarvam.stt import SarvamPool
 from app.sarvam.tts import TtsPool, TtsTiming, Voices
 from app.speech import StreamTiming
-from app.voice.answering import ANSWERED_IN_CHAT, AnswerTiming
+from app.voice.answer import ANSWERED_IN_CHAT, AnswerTiming
 from tests.api.conftest import (
     FRONTEND_BASE,
     INGEST_PREFIX,

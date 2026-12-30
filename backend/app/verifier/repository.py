@@ -92,7 +92,8 @@ class VerdictRepository:
     async def replace(self, verdict: Verdict, *, was: Verdict) -> Verdict | None:
         """A stored Verdict judged again, written only if it is still as it `was` when read; None
         if it changed meanwhile (a Material purged, another pass), so a judgement made from what
-        is now stale never overwrites it. The next pass starts from what is stored."""
+        is now stale never overwrites it, or if it newly cites a Material since removed. One it
+        already cited may be in the Trash: a restore brings it back."""
         before = _values(was)
         statement = (
             update(_VerdictRow)
@@ -108,7 +109,7 @@ class VerdictRepository:
         async with writing_with_citations(
             self._session_factory, verdict.meeting_id, _cited(verdict)
         ) as (session, removed):
-            if removed:
+            if removed - _cited(was):
                 return None
             row = (await session.execute(statement)).scalar_one_or_none()
             return None if row is None else row.to_verdict()

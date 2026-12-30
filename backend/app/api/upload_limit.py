@@ -10,12 +10,15 @@ after the bytes are in. This middleware, for upload paths only:
   so slow files don't keep anyone else from uploading;
 - stops reading once the size cap is passed, chunked uploads included, and answers 413;
 - gives up on a body that stops arriving, answering 408, so nobody keeps a turn by stalling.
+
+`read_at_most` is the routes' own cap on the file within the body.
 """
 
 import re
 from collections.abc import Awaitable, Callable
 
 import anyio
+from fastapi import HTTPException, UploadFile, status
 from starlette.requests import HTTPConnection
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -31,6 +34,14 @@ STALLED = "The upload stopped partway. Please check your connection and try agai
 
 
 type SignedIn = Callable[[HTTPConnection], Awaitable[bool]]
+
+
+async def read_at_most(file: UploadFile, max_bytes: int) -> bytes:
+    """The uploaded file's content; 413 if it is larger than `max_bytes`."""
+    content = await file.read(max_bytes + 1)
+    if len(content) > max_bytes:
+        raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, too_large(max_bytes))
+    return content
 
 
 class _Turn:
@@ -99,50 +110,82 @@ class UploadSizeLimit:
             turn.end()
 
     async def _limited(self, scope: Scope, receive: Receive, send: Send, turn: _Turn) -> None:
-        received = 0
-        whole = False
-        refusal: tuple[int, str] | None = None
-        """Why reading stopped: whatever the app answers then is replaced with this."""
-        answered = False
-
-        async def limited_receive() -> Message:
-            nonlocal received, whole, refusal
-            if refusal is not None:
-                return {"type": "http.disconnect"}
-            if whole:
-                return await receive()  # Only the client going away is left to hear of.
-            try:
-                with anyio.fail_after(self._stalled_after_s):
-                    message = await receive()
-            except TimeoutError:
-                refusal = 408, STALLED
-                return {"type": "http.disconnect"}
-            if message["type"] == "http.request":
-                received += len(message.get("body", b""))
-                whole = not message.get("more_body", False)
-                if whole:
-                    turn.end()
-                if received > self._max_bytes:
-                    refusal = 413, self._detail
-                    return {"type": "http.disconnect"}
-            return message
-
-        async def guarded_send(message: Message) -> None:
-            nonlocal answered
-            if refusal is None:
-                await send(message)
-            elif not answered:
-                answered = True
-                await _refusal(*refusal)(scope, receive, send)
-
+        body = _CappedBody(
+            receive,
+            send,
+            turn,
+            max_bytes=self._max_bytes,
+            too_large_detail=self._detail,
+            stalled_after_s=self._stalled_after_s,
+        )
         try:
-            await self._app(scope, limited_receive, guarded_send)
+            await self._app(scope, body.receive, body.send)
         except Exception:
             # The app sees the cut-off as a client that went away (Starlette's ClientDisconnect).
-            if refusal is None:
+            if body.refusal is None:
                 raise
-        if refusal is not None and not answered:
-            await _refusal(*refusal)(scope, receive, send)
+        await body.answer_refusal(scope)
+
+
+class _CappedBody:
+    """One request's body on its way to the app, cut off once it is too large or stalls."""
+
+    def __init__(
+        self,
+        receive: Receive,
+        send: Send,
+        turn: _Turn,
+        *,
+        max_bytes: int,
+        too_large_detail: str,
+        stalled_after_s: float,
+    ) -> None:
+        self._receive = receive
+        self._send = send
+        self._turn = turn
+        self._max_bytes = max_bytes
+        self._too_large_detail = too_large_detail
+        self._stalled_after_s = stalled_after_s
+        self._received = 0
+        self._whole = False
+        self.refusal: tuple[int, str] | None = None
+        """Why reading stopped: whatever the app answers then is replaced with this."""
+
+    async def receive(self) -> Message:
+        if self.refusal is not None:
+            return {"type": "http.disconnect"}
+        if self._whole:
+            return await self._receive()  # Only the client going away is left to hear of.
+        try:
+            with anyio.fail_after(self._stalled_after_s):
+                message = await self._receive()
+        except TimeoutError:
+            return self._cut_off(408, STALLED)
+        if message["type"] == "http.request":
+            return self._counted(message)
+        return message
+
+    def _counted(self, message: Message) -> Message:
+        self._received += len(message.get("body", b""))
+        self._whole = not message.get("more_body", False)
+        if self._whole:
+            self._turn.end()
+        if self._received > self._max_bytes:
+            return self._cut_off(413, self._too_large_detail)
+        return message
+
+    def _cut_off(self, status_code: int, detail: str) -> Message:
+        self.refusal = status_code, detail
+        return {"type": "http.disconnect"}
+
+    async def send(self, message: Message) -> None:
+        if self.refusal is None:
+            await self._send(message)
+
+    async def answer_refusal(self, scope: Scope) -> None:
+        """Say why the body was cut off, in place of whatever the app answered."""
+        if self.refusal is not None:
+            await _refusal(*self.refusal)(scope, self._receive, self._send)
 
 
 def _refusal(status: int, detail: str) -> JSONResponse:

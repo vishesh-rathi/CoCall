@@ -4,7 +4,8 @@ starts, repetitions) and writes numbers in digits, so anything else is a rewrite
 The model is fed what people said, so a spoken instruction could get an Utterance rewritten
 ("agreed" to "not agreed") in the export (security review F12). Numbers are checked in
 `export.numbers`; this checks the words, in any script:
-- **nothing added** but AM or PM, since every other word must come from what was said;
+- **nothing added, moved or doubled** but AM or PM: every other word must come from what was
+  said, in the order said;
 - **no negation added or lost** ("not", "नहीं", "nahi", "இல்லை"...), however it is spelled in
   the languages CoCall transcribes, so dropping a "not" is caught though it is only a removal;
   only a repeated one the Utterance opens with and turns away from ("no no no, that's fine")
@@ -71,7 +72,7 @@ def keeps_meaning(said: str, cleaned: str) -> bool:
     """Whether `cleaned` only removes words from `said`, keeps its negations and most of it."""
     said_words, cleaned_words = _words(said), _words(cleaned)
     new_numbers = set(_numbers(cleaned)) - set(_numbers(said))
-    if not set(cleaned_words) <= set(said_words) | _ADDABLE:
+    if not _in_order([w for w in cleaned_words if w not in _ADDABLE], said_words):
         return False
     negated, kept = _negations(said_words), _negations(cleaned_words)
     if not kept <= negated or not negated - kept <= _opening_no(said):
@@ -81,6 +82,12 @@ def keeps_meaning(said: str, cleaned: str) -> bool:
     if len(content) < _KEPT_CHECKED_FROM:
         return True
     return lost <= (1 - _KEPT_SHARE) * len(content)
+
+
+def _in_order(words: list[str], said: list[str]) -> bool:
+    """Whether `words` are `said` with some left out."""
+    left = iter(said)
+    return all(word in left for word in words)
 
 
 def _opening_no(text: str) -> set[str]:

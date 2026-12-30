@@ -30,11 +30,29 @@ _LOOKALIKES: dict[int, str | None] = {
 
 def quote_found(quote: str, text: str, *, min_chars: int) -> bool:
     """Whether `quote` appears in `text`, allowing only for differences of spacing, case,
-    typographic quotes and dashes, invisible characters, and words hyphenated across lines."""
-    needle = comparable(quote)
-    return len(needle) >= min_chars and needle in comparable(text)
+    typographic quotes and dashes, invisible characters, and words hyphenated across lines.
+    Neither end may cut a number: "5,00,000" is not in "15,00,000"."""
+    needle, haystack = comparable(quote), comparable(text)
+    if len(needle) < min_chars:
+        return False
+    start = haystack.find(needle)
+    while start != -1:
+        if not (_cuts_number(haystack, start) or _cuts_number(haystack, start + len(needle))):
+            return True
+        start = haystack.find(needle, start + 1)
+    return False
 
 
+def _cuts_number(text: str, at: int) -> bool:
+    """Whether splitting `text` before index `at` splits a number in two."""
+    spans = ((at - 1, at + 1), (at - 2, at + 1), (at - 1, at + 2))
+    return any(
+        start >= 0 and end <= len(text) and _NUMBER_JOIN.fullmatch(text, start, end) is not None
+        for start, end in spans
+    )
+
+
+_NUMBER_JOIN = re.compile(r"\d[.,]?\d")
 _MAX_WIDENED_CHARS = 300
 _SENTENCE = re.compile(r"[^\n.!?।]*(?:[.!?](?!\s|$)[^\n.!?।]*)*[.!?।]?")
 

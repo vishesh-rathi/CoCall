@@ -73,3 +73,16 @@ def same_page(url: str) -> str:
     """`url` without what doesn't change the page: scheme, `www.`, fragment, trailing slash."""
     parts = urlsplit(url)
     return f"{domain_of(url)}{parts.path.rstrip('/')}?{parts.query}"
+
+
+async def search_allowed(web: WebSearch, query: str, *, limit: int) -> list[SearchResult]:
+    """The first `limit` results for `query` from sites that may be cited."""
+    found = await web.search(query, exclude_domains=EXCLUDED_DOMAINS)
+    return [r for r in found if not excluded(r.url)][:limit]
+
+
+async def pages_by_address(web: WebSearch, urls: Sequence[str]) -> dict[str, Page]:
+    """The pages of `urls` that have text and may be cited, by `same_page`: a fetched page may
+    report its URL redirected or normalised."""
+    pages = await web.fetch(urls)
+    return {same_page(p.url): p for p in pages if p.text and not excluded(p.url)}

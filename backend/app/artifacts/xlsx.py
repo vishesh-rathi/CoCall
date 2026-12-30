@@ -7,9 +7,10 @@ filter. Unsupported Figures are highlighted in amber with a note. The About shee
 row is, how each column is filled, the notes, the sources and the AI note every export carries.
 """
 
+import re
 from collections import Counter
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from io import BytesIO
 
 from openpyxl import Workbook
@@ -24,7 +25,10 @@ from openpyxl.worksheet.worksheet import Worksheet
 
 from app.artifacts.blocks import Block, BlockKind, Total
 from app.artifacts.cells import currencies_read, missing, single, unreadable, value_of
-from app.artifacts.docx import (
+from app.artifacts.drafting import Draft
+from app.artifacts.figures import figure_of, finder
+from app.artifacts.formulas import Formula, parse
+from app.artifacts.house_style import (
     AI_NOTE,
     FONT,
     INTERNAL_WARNING,
@@ -32,9 +36,6 @@ from app.artifacts.docx import (
     byline,
     source_lines,
 )
-from app.artifacts.drafting import Draft
-from app.artifacts.figures import figure_of, finder
-from app.artifacts.formulas import Formula, parse
 from app.artifacts.model import Artifact, Column, ColumnType, Source
 from app.core.currencies import Currency
 
@@ -120,9 +121,16 @@ def sheet_name(title: str) -> str:
 
 
 def _title_block(sheet: Worksheet, artifact: Artifact, draft: Draft, line: str) -> None:
-    """The title, `line` under it and, when they were ticked, the Internal warning."""
-    _write(sheet, 1, 1, draft.title, size=16, bold=True, color=_ACCENT)
-    _write(sheet, 2, 1, line, color=_MUTED)
+    """The title, `line` under it and, when they were ticked, the Internal warning; the title
+    block's Unsupported Figures highlighted."""
+    title = _write(sheet, 1, 1, draft.title, size=16, bold=True, color=_ACCENT)
+    under = _write(sheet, 2, 1, line, color=_MUTED)
+    if (flagged := finder(draft.unsupported_in_heading)) is not None:
+        for cell in (title, under):
+            if found := flagged.findall(str(cell.value)):
+                cell.fill = PatternFill("solid", start_color=_FLAG_FILL)
+                why = f"{UNSUPPORTED_COMMENT} ({', '.join(found)})"
+                cell.comment = _comment(why, width=220)
     if Source.INTERNAL in artifact.request.sources:
         _write(sheet, 3, 1, INTERNAL_WARNING, bold=True, color=_WARNING)
     sheet.sheet_view.showGridLines = False
@@ -131,16 +139,36 @@ def _title_block(sheet: Worksheet, artifact: Artifact, draft: Draft, line: str) 
 def _table(workbook: Workbook, sheet: Worksheet, columns: Sequence[Column], table: Block) -> None:
     header, *rows = table.rows
     names = list(header)
-    first, last = HEADER_ROW + 1, HEADER_ROW + max(len(rows), 1)
-    formulas = {
-        at: parse(written, names, own=at)
-        for at, written in enumerate(table.formulas)
-        if written and at < len(names)
-    }
-    currency = _currency(rows, columns)
-    whole = [_all_whole(rows, at, column) for at, column in enumerate(columns)]
-    flagged = finder(table.unsupported)
-    widths = [len(name) + 4 for name in names]
+    shown = columns[: len(names)]
+    body = _Body(
+        columns,
+        formulas={
+            at: parse(written, names, own=at)
+            for at, written in enumerate(table.formulas)
+            if written and at < len(names)
+        },
+        currency=_currency(rows, columns),
+        whole=[_all_whole(rows, at, column) for at, column in enumerate(columns)],
+        unsupported=table.unsupported,
+        flagged=finder(table.unsupported),
+        first=HEADER_ROW + 1,
+        last=HEADER_ROW + max(len(rows), 1),
+    )
+    _header_row(sheet, names, shown)
+    for offset, row in enumerate(rows):
+        body.lay_row(sheet, body.first + offset, row, len(shown), band=offset % 2 == 1)
+    if not rows:
+        nothing = "No rows: the sources hold nothing for this sheet."
+        _write(sheet, body.first, 1, nothing, italic=True, color=_MUTED)
+    elif any(table.totals):
+        _totals(sheet, columns, table.totals, body.formats(), first=body.first, last=body.last)
+    computed = set(body.formulas)
+    _dropdowns(workbook, sheet, columns, computed, first=body.first, last=body.last)
+    _set_widths(sheet, names, shown, rows, computed)
+    _set_up_page(sheet, len(names), body.first, body.last if rows else None)
+
+
+def _header_row(sheet: Worksheet, names: Sequence[str], columns: Sequence[Column]) -> None:
     for at, (name, column) in enumerate(zip(names, columns, strict=False)):
         cell = _write(sheet, HEADER_ROW, at + 1, name, size=11, bold=True, color=_WHITE)
         cell.fill = PatternFill("solid", start_color=_ACCENT)
@@ -148,49 +176,109 @@ def _table(workbook: Workbook, sheet: Worksheet, columns: Sequence[Column], tabl
         if column.description:
             cell.comment = _comment(column.description, width=260)
     sheet.row_dimensions[HEADER_ROW].height = 30
-    for offset, row in enumerate(rows):
-        number = first + offset
-        for at, column in enumerate(columns[: len(names)]):
-            cell = _at(sheet, number, at + 1)
-            band = offset % 2 == 1
-            if at in formulas:
-                written = formulas[at].excel(number, first, last)
-                _computed(cell, at, written, formulas, row, columns, currency, band=band)
-                continue
-            text = row[at] if at < len(row) else ""
-            _value(cell, text, column)
-            widths[at] = max(widths[at], len(text) + 2)
-            # An amount keeps its own currency where a column mixes them (and goes untotalled).
-            figure = figure_of(text)
-            own = (figure and figure.currency) or currency
-            _style_cell(cell, column, _format(column, own, whole=whole[at]), band=band)
-            if text in table.unsupported or (flagged and flagged.search(text)):
-                _flag(cell, UNSUPPORTED_COMMENT)
-    if not rows:
-        nothing = "No rows: the sources hold nothing for this sheet."
-        _write(sheet, first, 1, nothing, italic=True, color=_MUTED)
-    elif any(table.totals):
-        formats = [
-            _format(column, currency, whole=whole[at], computed=at in formulas)
-            for at, column in enumerate(columns)
-        ]
-        _totals(sheet, columns, table.totals, formats, first=first, last=last)
-    _dropdowns(workbook, sheet, columns, set(formulas), first=first, last=last)
-    for at, column in enumerate(columns[: len(names)]):
-        letter = get_column_letter(at + 1)
-        wide = column.type is ColumnType.TEXT
-        sheet.column_dimensions[letter].width = min(
-            _MAX_WIDTH if wide else 24, max(_MIN_WIDTH, widths[at])
-        )
-    end = get_column_letter(len(names))
+
+
+def _set_widths(
+    sheet: Worksheet,
+    names: Sequence[str],
+    columns: Sequence[Column],
+    rows: Sequence[Sequence[str]],
+    computed: set[int],
+) -> None:
+    for at, (name, column) in enumerate(zip(names, columns, strict=False)):
+        texts = (row[at] for row in rows if at not in computed and at < len(row))
+        widest = max([len(name) + 4, *(len(text) + 2 for text in texts)])
+        widest_allowed = _MAX_WIDTH if column.type is ColumnType.TEXT else 24
+        width = min(widest_allowed, max(_MIN_WIDTH, widest))
+        sheet.column_dimensions[get_column_letter(at + 1)].width = width
+
+
+def _set_up_page(sheet: Worksheet, columns: int, first: int, last: int | None) -> None:
+    """The header frozen and, with rows up to `last`, filterable; landscape, one page wide."""
     sheet.freeze_panes = _at(sheet, first, 1)
-    if rows:
-        sheet.auto_filter.ref = f"A{HEADER_ROW}:{end}{last}"
+    if last is not None:
+        sheet.auto_filter.ref = f"A{HEADER_ROW}:{get_column_letter(columns)}{last}"
     sheet.print_title_rows = f"{HEADER_ROW}:{HEADER_ROW}"
     sheet.page_setup.orientation = "landscape"
     sheet.page_setup.fitToWidth = 1
     sheet.page_setup.fitToHeight = 0
     sheet.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
+
+
+@dataclass(frozen=True, slots=True)
+class _Body:
+    """The table's data rows, and what their cells share."""
+
+    columns: Sequence[Column]
+    formulas: Mapping[int, Formula]
+    currency: Currency | None
+    """The one most often written in the sheet."""
+    whole: Sequence[bool]
+    """By column: whether its numbers are all whole."""
+    unsupported: tuple[str, ...]
+    flagged: re.Pattern[str] | None
+    """Finds `unsupported` in a cell."""
+    first: int
+    last: int
+
+    def formats(self) -> list[str]:
+        return [
+            _format(column, self.currency, whole=self.whole[at], computed=at in self.formulas)
+            for at, column in enumerate(self.columns)
+        ]
+
+    def lay_row(
+        self, sheet: Worksheet, number: int, row: Sequence[str], width: int, *, band: bool
+    ) -> None:
+        inputs = _Inputs(self.formulas, row, self.columns)
+        for at in range(width):
+            cell = _at(sheet, number, at + 1)
+            if at in self.formulas:
+                self._computed(cell, at, inputs, band=band)
+            else:
+                self._filled(cell, at, row[at] if at < len(row) else "", band=band)
+
+    def _filled(self, cell: Cell, at: int, text: str, *, band: bool) -> None:
+        column = self.columns[at]
+        _value(cell, text, column)
+        # An amount keeps its own currency where a column mixes them (and goes untotalled).
+        figure = figure_of(text)
+        own = (figure and figure.currency) or self.currency
+        _style_cell(cell, column, _format(column, own, whole=self.whole[at]), band=band)
+        if text in self.unsupported or (self.flagged and self.flagged.search(text)):
+            _flag(cell, UNSUPPORTED_COMMENT)
+
+    def _computed(self, cell: Cell, at: int, inputs: "_Inputs", *, band: bool) -> None:
+        """A computed cell: its formula, blank and flagged where an input it reads in this row,
+        itself or through another formula, is empty or isn't a single value, so neither it nor
+        the totals row shows an error, or a zero nobody stated. Filling the input in mends it."""
+        formula = self.formulas[at]
+        written = formula.excel(cell.row, self.first, self.last)
+        unread = inputs.unreadable(formula)
+        empty = inputs.empty(formula)
+        if empty is not None:
+            written = _unless_empty(written, inputs.resting_on_empty(formula), cell.row)
+        if unread is not None:
+            written = f'=IFERROR({written[1:]},"")'
+        cell.value = written
+        column = self.columns[at]
+        currencies = currencies_read(formula, inputs.row, self.columns, self.formulas)
+        own = next(iter(currencies)) if len(currencies) == 1 else None
+        own = own if currencies else self.currency
+        _style_cell(cell, column, _format(column, own, computed=True), band=band)
+        if unread is not None:
+            source = self.columns[unread]
+            _flag(
+                cell,
+                f"Not calculated: “{source.name}” holds “{inputs.row[unread]}”, which isn't a "
+                f"single {single(source)}. Correct it there and this fills in.",
+            )
+        elif empty is not None:
+            _flag(
+                cell,
+                f"Not calculated: “{self.columns[empty].name}” is empty in this row. Enter it "
+                "there and this fills in.",
+            )
 
 
 def _value(cell: Cell, text: str, column: Column) -> None:
@@ -204,49 +292,6 @@ def _value(cell: Cell, text: str, column: Column) -> None:
         cell.value = value
 
 
-def _computed(
-    cell: Cell,
-    at: int,
-    written: str,
-    formulas: Mapping[int, Formula],
-    row: Sequence[str],
-    columns: Sequence[Column],
-    currency: Currency | None,
-    *,
-    band: bool,
-) -> None:
-    """A computed cell: its formula, blank and flagged where an input it reads in this row,
-    itself or through another formula, is empty or isn't a single value, so neither it nor the
-    totals row shows an error, or a zero nobody stated. Filling the input in mends it."""
-    formula = formulas[at]
-    inputs = _Inputs(formulas, row, columns)
-    unread = inputs.unreadable(formula)
-    empty = inputs.empty(formula)
-    if empty is not None:
-        resting = inputs.resting_on_empty(formula)
-        written = _unless_empty(written, resting, cell.row)
-    if unread is not None:
-        written = f'=IFERROR({written[1:]},"")'
-    cell.value = written
-    column = columns[at]
-    currencies = currencies_read(formula, row, columns)
-    own = currency if not currencies else next(iter(currencies)) if len(currencies) == 1 else None
-    _style_cell(cell, column, _format(column, own, computed=True), band=band)
-    if unread is not None:
-        source = columns[unread]
-        _flag(
-            cell,
-            f"Not calculated: “{source.name}” holds “{row[unread]}”, which isn't a single "
-            f"{single(source)}. Correct it there and this fills in.",
-        )
-    elif empty is not None:
-        _flag(
-            cell,
-            f"Not calculated: “{columns[empty].name}” is empty in this row. Enter it there and "
-            "this fills in.",
-        )
-
-
 def _unless_empty(written: str, inputs: Sequence[int], row: int) -> str:
     """`written`, blank while any of `inputs` in its row is."""
     empty = [f'{get_column_letter(at + 1)}{row}=""' for at in inputs]
@@ -256,11 +301,14 @@ def _unless_empty(written: str, inputs: Sequence[int], row: int) -> str:
 
 @dataclass(frozen=True, slots=True)
 class _Inputs:
-    """What a formula reads in one `row`, itself or through the other `formulas`."""
+    """What a formula reads in one `row`, itself or through the other `formulas`. Each computed
+    column is answered once, or a chain of them would take twice as long for each link."""
 
     formulas: Mapping[int, Formula]
     row: Sequence[str]
     columns: Sequence[Column]
+    _empty: dict[int, int | None] = field(default_factory=dict[int, int | None])
+    _unreadable: dict[int, int | None] = field(default_factory=dict[int, int | None])
 
     def resting_on_empty(self, formula: Formula) -> list[int]:
         """The cells `formula` reads that are empty, or will show empty as they rest on one."""
@@ -268,7 +316,7 @@ class _Inputs:
             at
             for at in sorted(formula.cells - formula.may_be_blank)
             if (
-                self.empty(self.formulas[at]) is not None
+                self._empty_behind(at) is not None
                 if at in self.formulas
                 else missing(self._text(at), self.columns[at])
             )
@@ -277,19 +325,29 @@ class _Inputs:
     def empty(self, formula: Formula) -> int | None:
         """The first empty column `formula` rests on without allowing for it."""
         for at in self.resting_on_empty(formula):
-            return self.empty(self.formulas[at]) if at in self.formulas else at
+            return self._empty_behind(at) if at in self.formulas else at
         return None
 
     def unreadable(self, formula: Formula) -> int | None:
         """The first column `formula` rests on whose value calculations can't read."""
         for at in sorted(formula.cells):
             if at in self.formulas:
-                found = self.unreadable(self.formulas[at])
+                found = self._unreadable_behind(at)
                 if found is not None:
                     return found
             elif unreadable(self._text(at), self.columns[at]):
                 return at
         return None
+
+    def _empty_behind(self, at: int) -> int | None:
+        if at not in self._empty:
+            self._empty[at] = self.empty(self.formulas[at])
+        return self._empty[at]
+
+    def _unreadable_behind(self, at: int) -> int | None:
+        if at not in self._unreadable:
+            self._unreadable[at] = self.unreadable(self.formulas[at])
+        return self._unreadable[at]
 
     def _text(self, at: int) -> str:
         return self.row[at] if at < len(self.row) else ""
@@ -420,13 +478,27 @@ def _about(
         row = _heading(sheet, row + 1, "Each row")
         _write(sheet, row, 1, table.text)
         row += 1
+    row = _columns_section(sheet, row, artifact.request.columns, table)
+    if notes is not None and notes.items:
+        row = _list_section(sheet, row, "Notes", notes.items)
+    in_table = len(table.unsupported) if table else 0
+    row = _flag_line(sheet, row, in_table + len(draft.unsupported_in_heading))
+    if lines := source_lines(artifact, draft):
+        row = _list_section(sheet, row, SOURCES_HEADING, lines, color=_MUTED)
+    _write(sheet, row + 1, 1, AI_NOTE, size=9, italic=True, color=_MUTED)
+
+
+def _columns_section(
+    sheet: Worksheet, row: int, columns: Sequence[Column], table: Block | None
+) -> int:
+    """What each column holds and how it is filled, after `row`; the row after it."""
     row = _heading(sheet, row + 1, "Columns")
     for at, label in enumerate(("Column", "Type", "What it holds", "How it is filled"), start=1):
         cell = _write(sheet, row, at, label, bold=True, color=_WHITE)
         cell.fill = PatternFill("solid", start_color=_ACCENT)
     row += 1
     formulas = table.formulas if table else ()
-    for at, column in enumerate(artifact.request.columns):
+    for at, column in enumerate(columns):
         written = formulas[at] if at < len(formulas) else ""
         filled = f"Formula: {written}" if written else "From the call and Materials"
         if column.type is ColumnType.ENUM:
@@ -438,24 +510,33 @@ def _about(
             cell.alignment = Alignment(vertical="top", wrap_text=True)
             cell.border = Border(bottom=Side(style="thin", color=_RULE))
         row += 1
-    if notes is not None and notes.items:
-        row = _heading(sheet, row + 1, "Notes")
-        for item in notes.items:
-            _write(sheet, row, 1, f"•  {item}")
-            row += 1
-    flagged = len(table.unsupported) if table else 0
-    if flagged:
+    return row
+
+
+def _list_section(
+    sheet: Worksheet,
+    row: int,
+    heading: str,
+    items: Sequence[str],
+    *,
+    color: str = _INK,
+) -> int:
+    """`items` bulleted under `heading`, after `row`; the row after them."""
+    row = _heading(sheet, row + 1, heading)
+    for item in items:
+        _write(sheet, row, 1, f"•  {item}", color=color)
         row += 1
-        count = f"{flagged} value{'s' if flagged != 1 else ''}"
-        line = f"⚠ {count} not found in the call or Materials, highlighted in amber on the sheet."
-        _write(sheet, row, 1, line, bold=True, color=_WARNING)
-        row += 1
-    if lines := source_lines(artifact, draft):
-        row = _heading(sheet, row + 1, SOURCES_HEADING)
-        for source in lines:
-            _write(sheet, row, 1, f"•  {source}", color=_MUTED)
-            row += 1
-    _write(sheet, row + 1, 1, AI_NOTE, size=9, italic=True, color=_MUTED)
+    return row
+
+
+def _flag_line(sheet: Worksheet, row: int, flagged: int) -> int:
+    """How many values no source states, if any, after `row`; the row after that."""
+    if not flagged:
+        return row
+    count = f"{flagged} value{'s' if flagged != 1 else ''}"
+    line = f"⚠ {count} not found in the call or Materials, highlighted in amber on the sheet."
+    _write(sheet, row + 1, 1, line, bold=True, color=_WARNING)
+    return row + 2
 
 
 def _heading(sheet: Worksheet, row: int, text: str) -> int:

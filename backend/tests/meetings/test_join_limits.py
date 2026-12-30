@@ -1,6 +1,7 @@
 """What one Owner may spend on Agents (security review F2): a few meetings at once, and a
 number an hour; past either, nothing is stored or sent."""
 
+from datetime import UTC, datetime
 from itertools import count
 from random import choices
 from string import ascii_lowercase
@@ -18,7 +19,6 @@ from app.meetings import (
     JoinLimits,
     MeetingRepository,
     Meetings,
-    MeetingStatus,
     TooManyActiveMeetingsError,
     TooManyJoinsError,
 )
@@ -74,7 +74,13 @@ class Bridge:
         pass
 
 
-def meetings_with(session_factory: SessionFactory, bridge: Bridge, limits: JoinLimits) -> Meetings:
+def meetings_with(
+    session_factory: SessionFactory,
+    bridge: Bridge,
+    limits: JoinLimits,
+    *,
+    lifetimes: MeetingLifetimes | None = None,
+) -> Meetings:
     materials = MeetingMaterials(
         MaterialRepository(session_factory), FakeKnowledgeBase(), NO_KEYTERMS
     )
@@ -84,7 +90,7 @@ def meetings_with(session_factory: SessionFactory, bridge: Bridge, limits: JoinL
         ingest_url_for=lambda token: f"wss://x/{token}",
         voice_page_url_for=lambda token: f"https://x/voice/{token}",
         contents=materials,
-        lifetimes=MeetingLifetimes(),
+        lifetimes=lifetimes or MeetingLifetimes(),
         account_of=accounts(session_factory).get,
         join_limits=limits,
     )
@@ -122,7 +128,8 @@ async def test_a_call_that_ends_or_a_meeting_deleted_frees_a_place(
     ended = await meetings.join(owner, another_call())
     deleted = await meetings.join(owner, another_call())
 
-    await repository.set_status(ended.id, MeetingStatus.ENDED)
+    await repository.call_started(ended.id, datetime.now(UTC))
+    await repository.agent_left(ended.id, datetime.now(UTC))
     await meetings.join(owner, another_call())
     await meetings.delete(owner, deleted.id)
     await meetings.join(owner, another_call())

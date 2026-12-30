@@ -378,3 +378,14 @@ async def test_another_meetings_bot_is_never_taken_for_ours_should_recall_ignore
     ours = bot_body("joining_call") | {"metadata": {"meeting_id": str(MEETING_ID)}}
     route.respond(200, json={"next": None, "results": [others, ours]})
     assert await client.bot_sent_for(MEETING_ID) == BOT_ID
+
+
+@respx.mock
+async def test_an_answer_recall_shouldnt_give_is_a_bridge_error(client: RecallClient) -> None:
+    respx.get(f"{BASE}/bot/{BOT_ID}/").respond(200, json={"unexpected": "shape"})
+    respx.get(f"{BASE}/bot/").respond(200, text="<html>gateway</html>")
+
+    with pytest.raises(RecallError):
+        await client.bot_phase(BOT_ID)
+    with pytest.raises(RecallError):
+        await client.bot_sent_for(MEETING_ID)

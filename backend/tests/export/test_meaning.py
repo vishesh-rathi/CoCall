@@ -52,3 +52,15 @@ def test_cleaning_that_only_removes_words_keeps_the_meaning(said: str, cleaned: 
 )
 def test_a_rewrite_or_a_lost_negation_is_caught(said: str, cleaned: str) -> None:
     assert not keeps_meaning(said, cleaned)
+
+
+@pytest.mark.parametrize(
+    ("said", "cleaned"),
+    [
+        ("Acme will pay Northwind for the setup", "Northwind will pay Acme for the setup"),
+        ("We pay first and you ship later", "We ship first and you pay later"),
+        ("We can ship by Friday", "We can ship ship by Friday"),
+    ],
+)
+def test_words_moved_or_said_twice_are_a_rewrite(said: str, cleaned: str) -> None:
+    assert not keeps_meaning(said, cleaned)

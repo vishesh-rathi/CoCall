@@ -65,6 +65,9 @@ in the call said, or what a shared document says, is not a commitment."""
 )
 
 
+type _Written = tuple[str, asyncio.Task[bool]] | Exception | None
+
+
 @dataclass(frozen=True, slots=True)
 class ModerationLimits:
     question_threshold: float = 0.93
@@ -85,11 +88,14 @@ class ModerationLimits:
     (the voice's first words wait that long); later ones are judged while earlier ones play."""
 
 
+DEFAULT_MODERATION_LIMITS = ModerationLimits()
+
+
 class Moderation:
     def __init__(
         self,
         judge: DecisionModel,
-        limits: ModerationLimits = ModerationLimits(),
+        limits: ModerationLimits = DEFAULT_MODERATION_LIMITS,
         *,
         lifetimes: MeetingLifetimes,
         policy: Policy = POLICY,
@@ -180,48 +186,63 @@ class Moderation:
         `spoken_wait_s` ends it with `unjudged`, as the policy holds it back
         (`Check.SPOKEN_JUDGE`), or is said if the policy lets it through. Raises what reading
         `sentences` raises, when it reaches that point."""
-        written: asyncio.Queue[tuple[str, asyncio.Task[bool]] | Exception | None]
-        written = asyncio.Queue()
+        written: asyncio.Queue[_Written] = asyncio.Queue()
         verdicts: list[asyncio.Task[bool]] = []
-
-        async def judge_as_written() -> None:
-            said = ""
-            try:
-                async for sentence in sentences:
-                    said = f"{said} {sentence.strip()}".lstrip()
-                    verdict = asyncio.create_task(self._allows_spoken(question, said))
-                    verdicts.append(verdict)
-                    written.put_nowait((sentence, verdict))
-            except Exception as error:  # Raised to the reader in turn, as if read directly.
-                written.put_nowait(error)
-            else:
-                written.put_nowait(None)
-
-        reading = asyncio.create_task(judge_as_written())
+        reading = asyncio.create_task(
+            self._judge_as_written(question, sentences, written, verdicts)
+        )
         try:
             while (item := await written.get()) is not None:
                 if isinstance(item, Exception):
                     raise item
                 sentence, verdict = item
-                try:
-                    allowed = await asyncio.wait_for(verdict, self._limits.spoken_wait_s)
-                except (TimeoutError, ModelError):
-                    tracing.current().count("spoken_unjudged")
-                    if not self._policy.fails_open(Check.SPOKEN_JUDGE):
-                        log.warning("Couldn't judge a spoken sentence in meeting %s", meeting_id)
-                        yield unjudged
-                        return
-                    allowed = True
-                if not allowed:
-                    log.warning("Stopped a spoken answer in meeting %s", meeting_id)
-                    _held()
-                    yield DECLINED
+                if ending := await self._ending(meeting_id, verdict, unjudged):
+                    yield ending
                     return
                 yield sentence
         finally:
             for task in (reading, *verdicts):
                 task.cancel()
             await asyncio.gather(reading, *verdicts, return_exceptions=True)
+
+    async def _judge_as_written(
+        self,
+        question: str,
+        sentences: AsyncIterator[str],
+        written: asyncio.Queue[_Written],
+        verdicts: list[asyncio.Task[bool]],
+    ) -> None:
+        """Puts each sentence in `written` with its verdict, being reached in `verdicts`, then
+        None; or what reading `sentences` raised, for the reader to raise in turn."""
+        said = ""
+        try:
+            async for sentence in sentences:
+                said = f"{said} {sentence.strip()}".lstrip()
+                verdict = asyncio.create_task(self._allows_spoken(question, said))
+                verdicts.append(verdict)
+                written.put_nowait((sentence, verdict))
+        except Exception as error:
+            written.put_nowait(error)
+        else:
+            written.put_nowait(None)
+
+    async def _ending(
+        self, meeting_id: MeetingId, verdict: asyncio.Task[bool], unjudged: str
+    ) -> str | None:
+        """What to say in place of a sentence and all after it, or None to say it."""
+        try:
+            allowed = await asyncio.wait_for(verdict, self._limits.spoken_wait_s)
+        except (TimeoutError, ModelError):
+            tracing.current().count("spoken_unjudged")
+            if self._policy.fails_open(Check.SPOKEN_JUDGE):
+                return None
+            log.warning("Couldn't judge a spoken sentence in meeting %s", meeting_id)
+            return unjudged
+        if allowed:
+            return None
+        log.warning("Stopped a spoken answer in meeting %s", meeting_id)
+        _held()
+        return DECLINED
 
     async def _allows_spoken(self, question: str, said: str) -> bool:
         """Whether the spoken answer so far, `said`, ending with the sentence to be said next,

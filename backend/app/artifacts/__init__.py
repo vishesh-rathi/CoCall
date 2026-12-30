@@ -3,7 +3,8 @@ of the Owner or a Delegate, in the Companion Panel (ADR 0019)."""
 
 from app.artifacts.blocks import Block, BlockKind, ChartKind, KeyFigure, Slide, SlideLayout
 from app.artifacts.deck_drafting import DeckDrafter, DeckLimits
-from app.artifacts.drafting import Draft, Drafter
+from app.artifacts.document_drafting import DocumentDrafter
+from app.artifacts.drafting import Draft
 from app.artifacts.model import (
     Artifact,
     ArtifactFileError,
@@ -41,6 +42,7 @@ from app.artifacts.service import (
     TooManyVersionsError,
 )
 from app.artifacts.sheet_drafting import SheetDrafter, SheetLimits
+from app.artifacts.sources import SourceGatherer
 from app.artifacts.theme_library import (
     DeckThemes,
     ThemeLibraryFullError,
@@ -51,13 +53,7 @@ from app.artifacts.theme_library import (
     TooManyThemeUploadsError,
 )
 from app.artifacts.themes import MAX_THEME_BYTES, Look, UnreadableThemeError
-from app.artifacts.writer import (
-    KindWriter,
-    Templates,
-    deck_writer,
-    document_writer,
-    spreadsheet_writer,
-)
+from app.artifacts.writer import DraftingWriter, Templates
 
 __all__ = [
     "DEFAULT_ARTIFACT_LIMITS",
@@ -88,10 +84,10 @@ __all__ = [
     "DeckLimits",
     "DeckTheme",
     "DeckThemes",
+    "DocumentDrafter",
     "Draft",
-    "Drafter",
+    "DraftingWriter",
     "KeyFigure",
-    "KindWriter",
     "Length",
     "Look",
     "NothingToReviseError",
@@ -103,6 +99,7 @@ __all__ = [
     "Slide",
     "SlideLayout",
     "Source",
+    "SourceGatherer",
     "Templates",
     "ThemeLibraryFullError",
     "ThemeLimits",
@@ -118,7 +115,4 @@ __all__ = [
     "Version",
     "VersionStatus",
     "WrittenArtifact",
-    "deck_writer",
-    "document_writer",
-    "spreadsheet_writer",
 ]

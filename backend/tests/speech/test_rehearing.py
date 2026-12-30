@@ -13,7 +13,12 @@ from app.speech.rehearing import LanguageOf
 from app.transcript.model import Participant
 from tests.fakes.utterance_sink import ListSink
 from tests.speech.audio import chunks_for, silence, speech, stream
-from tests.speech.fake_sarvam import API_KEY, FakeSarvam, running_fake_sarvam
+from tests.speech.fake_sarvam import (
+    API_KEY,
+    BYTES_PER_SECOND,
+    FakeSarvam,
+    running_fake_sarvam,
+)
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -127,3 +132,17 @@ async def test_with_no_stream_free_the_words_stand_in_the_language_found(
     sink = await transcribed(sarvam, clip, Languages("gu-IN").of, max_streams=1)
 
     assert [(u.text, u.language) for u in sink.utterances] == [(GUESSED, "gu-IN")]
+
+
+async def test_speech_heard_again_is_billed_even_if_it_reads_the_same(sarvam: FakeSarvam) -> None:
+    clip = speech(1.5, seed=207)
+    sarvam.script_unrecognised(clip, SAID, "gu-IN", guessed=GUESSED)
+    pool = SarvamPool(sarvam.url, API_KEY, 20, FAST)
+    pipeline = SpeechPipeline(pool, timing=FAST, language_of=Languages("hi-IN").of)
+    audio = chunks_for(ASHA, silence(0.5), clip, silence(2.5))
+
+    report = await pipeline.transcribe(uuid4(), stream(audio), ListSink())
+
+    assert len(sarvam.accepted) == 2
+    sent = sum(len(c.audio) for c in sarvam.accepted) / BYTES_PER_SECOND
+    assert report.billed_audio.total_seconds() == pytest.approx(sent)

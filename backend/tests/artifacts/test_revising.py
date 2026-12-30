@@ -7,7 +7,13 @@ from typing import Any
 
 import pytest
 
-from app.artifacts import ArtifactWriteRefusedError, Drafter, Revision, Source
+from app.artifacts import (
+    ArtifactWriteRefusedError,
+    DocumentDrafter,
+    Revision,
+    Source,
+    SourceGatherer,
+)
 from app.core.db import SessionFactory
 from app.materials import Sharing
 from tests.answers.sources import INTERNAL_TEXT, SHAREABLE_TEXT, Sources, stored_meeting
@@ -21,9 +27,9 @@ PRICING: dict[str, Any] = {"text": "Enterprise is ₹40 lakh.", "sources": ["P1"
 
 async def first_version(sources: Sources, *ticked: Source) -> Revision:
     """Version 1 drafted for real, and a Revision of it asking for a discount line."""
-    draft = await Drafter(writing(PRICING), sources.transcripts, sources.materials).draft(
-        artifact(sources, *ticked)
-    )
+    draft = await DocumentDrafter(
+        writing(PRICING), SourceGatherer(sources.transcripts, sources.materials)
+    ).draft(artifact(sources, *ticked))
     return Revision(
         change="Add that we offered a 10% discount",
         revises=1,
@@ -33,8 +39,8 @@ async def first_version(sources: Sources, *ticked: Source) -> Revision:
     )
 
 
-def revising(sources: Sources, model: ScriptedModel) -> Drafter:
-    return Drafter(model, sources.transcripts, sources.materials)
+def revising(sources: Sources, model: ScriptedModel) -> DocumentDrafter:
+    return DocumentDrafter(model, SourceGatherer(sources.transcripts, sources.materials))
 
 
 async def test_a_revision_rewrites_the_whole_version_from_the_passages_it_drew_on(

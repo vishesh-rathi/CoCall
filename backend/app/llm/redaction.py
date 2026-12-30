@@ -147,6 +147,8 @@ class RedactingStreaming:
             redaction, self._policy, SPOKEN_REDACTION_DEADLINE_S, "streamed request", system, prompt
         )
         restorer = redaction.restorer(self._audience)
+        # Or the first sentence restored would read the whole prompt on the event loop.
+        await anyio.to_thread.run_sync(redaction.prepare_to_restore)
         chunks = self._model.stream(
             task=task, system=system, prompt=prompt, max_output_tokens=max_output_tokens
         )

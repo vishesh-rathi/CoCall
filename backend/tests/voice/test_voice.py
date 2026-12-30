@@ -331,3 +331,16 @@ async def test_someone_speaking_up_over_their_own_noise_takes_the_floor_again() 
         await until(lambda: r.chat.messages)
 
     assert r.recorded == []
+
+
+class CannotGetReady(Answering):
+    async def get_ready(self, meeting_id: MeetingId) -> None:
+        raise RuntimeError("no model")
+
+
+async def test_background_work_that_fails_leaves_the_rest_of_voice_running() -> None:
+    async with rig(CannotGetReady("Delivery is on the fifth.")) as r:
+        r.page.report_ready()
+        await asyncio.sleep(0.05)
+        asked(await r.listener(), "CoCall, when is delivery?", 0.0)
+        await until(lambda: len(r.recorded) == 1)

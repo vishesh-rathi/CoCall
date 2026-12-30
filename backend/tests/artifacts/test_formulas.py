@@ -103,3 +103,18 @@ def test_formulas_building_on_one_another_are_fine() -> None:
 
 def test_every_allowed_function_is_one_excel_knows_without_a_prefix() -> None:
     assert FUNCTIONS <= FORMULAE
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "=[Quantity]*१०",
+        "=ROUND([Quantity],2,3)",
+        "=ABS([Quantity],1)",
+        "=IF([Quantity]>1,2,3,4)",
+        '=LEFT("a",1,2)',
+    ],
+)
+def test_a_formula_excel_would_refuse_to_open_is_refused(written: str) -> None:
+    with pytest.raises(FormulaError):
+        parse(written, NAMES, own=3)

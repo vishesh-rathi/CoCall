@@ -5,6 +5,7 @@ import pytest
 
 from app.voice.phrases import WORDINGS, Phrases, phrase_language, shaped
 from tests.fakes.synthesis import FakeBulbul, clip_for
+from tests.waiting import until
 
 
 @pytest.mark.parametrize(
@@ -61,7 +62,7 @@ async def test_phrases_are_synthesised_once_per_language_and_kept() -> None:
         phrases = Phrases(bulbul.synthesize, background)
         phrases.prepare("ta-IN")
         phrases.prepare("ta")
-        await phrases.ready("ta-IN")
+        await until(lambda: phrases.disclaimer("ta-IN") is not None)
         phrases.prepare("ta-IN")
 
         assert bulbul.synthesized == [
@@ -78,7 +79,7 @@ async def test_an_unprepared_language_has_no_phrases_but_apologises_in_english()
     async with anyio.create_task_group() as background:
         phrases = Phrases(FakeBulbul().synthesize, background)
         phrases.prepare("en-IN")
-        await phrases.ready("en-IN")
+        await until(lambda: phrases.searching("en-IN") is not None)
 
         assert phrases.searching("bn-IN") is None
         assert phrases.apology("bn-IN") == shaped(clip_for(WORDINGS["en-IN"].apology))
@@ -89,10 +90,9 @@ async def test_failing_synthesis_leaves_no_phrases_and_can_be_tried_again() -> N
     async with anyio.create_task_group() as background:
         phrases = Phrases(bulbul.synthesize, background)
         phrases.prepare("hi-IN")
-        await phrases.ready("hi-IN")
+        await until(lambda: bulbul.synthesized)
         assert phrases.searching("hi-IN") is None
 
         bulbul.synthesis_fails = False
         phrases.prepare("hi-IN")
-        await phrases.ready("hi-IN")
-        assert phrases.searching("hi-IN") is not None
+        await until(lambda: phrases.searching("hi-IN") is not None)

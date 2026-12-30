@@ -3,27 +3,32 @@ sources do (ADR 0019). They are flagged, never dropped: the Artifact is a draft 
 reviews.
 
 A figure is compared by value however it is written: "₹40 lakh" and "4,000,000", "12.50%" and
-"12.5", "05-Dec-2026" and "5 December 2026". Plain counts ("3 options") aren't figures.
+"12.5", "05-Dec-2026" and "5 December 2026". Plain counts ("3 options") aren't figures. A
+percentage is only supported by a percentage: "30 users" doesn't back "30% off". An amount of
+money may be backed by a bare number, as people say prices without a currency.
 """
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
 from app.artifacts.blocks import BOLD
 from app.core.currencies import MONEY_WORD, Currency, currency_of
+from app.core.dates import dates_in, days_in, without_dates
 from app.core.figures import (
     AMOUNT,
     PERCENT,
     SCALE,
     amounts,
     canonical,
+    in_digits,
     in_units,
+    readings,
     scale_of,
 )
-from app.export.numbers import dates_in, days_in, without_dates
+from app.core.headed_figures import headed_amounts, states_percent
 
 _HEADER_SCALE = re.compile(rf"(?<!\w)({SCALE})\s*\)?$", re.IGNORECASE)
 _WHOLE_FIGURE = re.compile(rf"\(?(?P<sign>[-+\u2212])?\s*(?:{AMOUNT})\s*\)?", re.IGNORECASE)
@@ -66,15 +71,22 @@ def unsupported_figure(text: str, known: "KnownFigures", *, heading: str = "") -
     figure = figure_of(text, heading=heading)
     if figure is None:
         return bool(unsupported(text, known))
-    return canonical(format(abs(figure.value), "f")) not in known.numbers
+    percent = figure.percent or states_percent(heading)
+    return canonical(format(abs(figure.value), "f")) not in known.stating(percent=percent)
 
 
 @dataclass(frozen=True, slots=True)
 class KnownFigures:
-    """Every value the sources state: each number at its full scale, and each date."""
+    """Every value the sources state: each number at its full scale, those they state as
+    percentages, and each date."""
 
     numbers: frozenset[str]
     dates: frozenset[date | str]
+    percents: frozenset[str] = frozenset()
+
+    def stating(self, *, percent: bool) -> frozenset[str]:
+        """The numbers that may back a figure, a percentage or not."""
+        return self.percents if percent else self.numbers
 
     @classmethod
     def of(cls, texts: Iterable[str], dates: Iterable[date] = ()) -> "KnownFigures":
@@ -84,6 +96,7 @@ class KnownFigures:
         implied = set(dates)
         years = {day.year for day in implied} | {day.year + 1 for day in implied}
         numbers: set[str] = set()
+        percents: set[str] = set()
         known_dates: set[date | str] = set(implied)
         for text in texts:
             for _, value in dates_in(text):
@@ -91,7 +104,16 @@ class KnownFigures:
             for month, day in days_in(text):
                 known_dates.update(_calendar(year, month, day) for year in years)
             numbers.update(amount.value for amount in amounts(without_dates(text)))
-        return cls(frozenset(numbers), frozenset(known_dates))
+            percents.update(_percentages(text))
+        return cls(frozenset(numbers), frozenset(known_dates), frozenset(percents))
+
+
+def _percentages(text: str) -> Iterator[str]:
+    """Each value `text` states as a percentage: said in words, as either end of a range, or
+    under a heading that makes it one."""
+    for reading in readings(in_digits(without_dates(text))):
+        yield from (a.value for a in (*reading.meant, *reading.written) if a.percent)
+    yield from (a.value for a in headed_amounts(text) if a.percent)
 
 
 def _calendar(year: int, month: int, day: int) -> date | str:
@@ -111,7 +133,7 @@ def unsupported(text: str, known: KnownFigures) -> list[str]:
             amount.written
             for amount in amounts(without_dates(text))
             if (amount.money or amount.scale or amount.percent)
-            and amount.value not in known.numbers
+            and amount.value not in known.stating(percent=amount.percent)
         ),
     ]
 

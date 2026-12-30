@@ -6,9 +6,11 @@ from datetime import UTC, datetime
 from io import BytesIO
 from uuid import uuid4
 
+import pytest
 from pptx import Presentation
 from pptx.oxml.ns import qn
 from pptx.presentation import Presentation as PresentationFile
+from pptx.slide import Slide as PptxSlide
 
 from app.artifacts import (
     Artifact,
@@ -27,8 +29,8 @@ from app.artifacts import (
     VersionStatus,
 )
 from app.artifacts.blocks import TRANSCRIPT_SOURCE
-from app.artifacts.docx import AI_NOTE, INTERNAL_WARNING
-from app.artifacts.pptx import CONTINUED, NOT_COVERED, UNSUPPORTED_NOTE, pages_of, to_pptx
+from app.artifacts.house_style import AI_NOTE, INTERNAL_WARNING, UNSUPPORTED_NOTE
+from app.artifacts.pptx import CONTINUED, NOT_COVERED, pages_of, to_pptx
 from app.artifacts.themes import DeckTemplate, open_template, palette_of, preset_template
 from app.materials import Passage
 from tests.artifacts.decks import chart_plot, runs, texts, untyped
@@ -313,3 +315,38 @@ def test_a_presets_cover_is_cocalls_own_drawn_in_its_colours() -> None:
 
     assert deck.slides[0].slide_layout.name == "Blank"
     assert not list(deck.slides[0].placeholders)
+
+
+def highlighted(slide: PptxSlide) -> list[str]:
+    """Every highlighted run, table cells' too."""
+    return [
+        run.findtext(qn("a:t"))
+        for run in untyped(slide).element.iter(qn("a:r"))
+        if run.find(".//" + qn("a:highlight")) is not None
+    ]
+
+
+@pytest.mark.parametrize(
+    "shown",
+    [
+        Slide(layout=SlideLayout.SECTION, title="The ₹45 lakh Plan", lead="Why"),
+        Slide(layout=SlideLayout.SECTION, title="The Plan", lead="About ₹45 lakh"),
+        Slide(layout=SlideLayout.BULLETS, title="The ₹45 lakh Plan", points=("One",)),
+        Slide(layout=SlideLayout.BULLETS, title="Plan", lead="About ₹45 lakh", points=("A",)),
+        Slide(layout=SlideLayout.TABLE, title="Plan", rows=(("₹45 lakh",), ("Seats",))),
+    ],
+)
+def test_a_figure_in_a_heading_takeaway_or_header_is_highlighted_and_noted(shown: Slide) -> None:
+    deck = rendered(draft(block(shown, unsupported=("₹45 lakh",))))
+
+    assert highlighted(deck.slides[1]) == ["₹45 lakh"]
+    assert f"{UNSUPPORTED_NOTE}₹45 lakh" in texts(deck.slides[1])
+
+
+def test_a_figure_in_the_decks_title_is_highlighted_on_the_title_slide() -> None:
+    titled = Draft("The ₹50 Lakh Deck", (), (), unsupported_in_heading=("₹50 Lakh",))
+
+    deck = rendered(titled)
+
+    assert highlighted(deck.slides[0]) == ["₹50 Lakh"]
+    assert any(f"{UNSUPPORTED_NOTE}₹50 Lakh" in text for text in texts(deck.slides[0]))

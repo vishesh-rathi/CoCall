@@ -48,6 +48,13 @@ def test_each_part_of_the_backend_logs_to_the_one_file_labelled_with_its_part(
     assert (api["level"], api["area"]) == ("WARNING", "api")
 
 
+def test_model_requests_and_redaction_are_not_labelled_as_exports(log_file: Path) -> None:
+    logging.getLogger("app.llm.gateway").warning("Model failed")
+    logging.getLogger("app.privacy.detection").warning("Detection slow")
+
+    assert [entry["area"] for entry in entries(log_file)] == ["llm", "llm"]
+
+
 def test_every_part_of_the_backend_has_an_area() -> None:
     covered = {name for names in AREAS.values() for name in names}
 

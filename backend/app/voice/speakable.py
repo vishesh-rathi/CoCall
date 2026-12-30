@@ -7,7 +7,9 @@ reads badly aloud (Markdown, links, citations) is dropped, and so is any Wake Ph
 """
 
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import AbstractAsyncContextManager, aclosing, nullcontext
+from typing import cast
 
 from app.core.sentences import cut
 from app.voice.wake import addressed
@@ -58,7 +60,7 @@ async def spoken_sentences(text: AsyncIterator[str], max_chars: int) -> AsyncIte
     word instead. Stops reading `text` once done with it."""
     sentences = Sentences()
     used = 0
-    try:
+    async with closing(text):
         finished = False
         while not finished:
             try:
@@ -77,10 +79,13 @@ async def spoken_sentences(text: AsyncIterator[str], max_chars: int) -> AsyncIte
                     return
                 used += len(said) + (1 if used else 0)
                 yield said
-    finally:
-        aclose = getattr(text, "aclose", None)
-        if aclose is not None:
-            await aclose()
+
+
+def closing(text: AsyncIterator[str]) -> AbstractAsyncContextManager[object]:
+    """Closes `text` on leaving, if it is a generator, so whatever feeds it stops too."""
+    if isinstance(text, AsyncGenerator):
+        return aclosing(cast("AsyncGenerator[str]", text))
+    return nullcontext()
 
 
 def _cut_at_word(text: str, max_chars: int) -> str:

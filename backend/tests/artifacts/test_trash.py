@@ -277,3 +277,50 @@ async def test_artifact_deadline_includes_waiting_on_storage(
             )
     [failed] = await repository.of_meeting(meeting.id)
     assert failed.latest.failure == TOOK_TOO_LONG
+
+
+class _Unrecorded(ArtifactRepository):
+    """The database is down when the write's outcome is to be recorded."""
+
+    down = True
+
+    async def ready(self, artifact_id: UUID, number: int, written: WrittenArtifact) -> None:
+        raise ConnectionError
+
+    async def failed(self, artifact_id: UUID, number: int, reason: str) -> None:
+        if self.down:
+            self.down = False
+            raise ConnectionError
+        await super().failed(artifact_id, number, reason)
+
+
+async def unrecorded(session_factory: SessionFactory) -> tuple[Artifacts, Artifact]:
+    """One Artifact whose write ended without its outcome being recorded."""
+    meeting = await create_meeting(session_factory)
+    asha = await signed_in(session_factory, email="asha@example.com", name="Asha")
+    made: list[tuple[Artifacts, Artifact]] = []
+    async with anyio.create_task_group() as background:
+        artifacts = Artifacts(
+            _Unrecorded(session_factory),
+            FakeWriter(),
+            FakeArtifactFiles(),
+            Live(),
+            background,
+            per_hour=5,
+        )
+        artifact = await artifacts.request(
+            meeting.id, REQUEST, requested_by_id=asha.id, requested_by="Asha"
+        )
+        made.append((artifacts, artifact))
+    return made[0]
+
+
+async def test_a_version_whose_outcome_couldnt_be_recorded_doesnt_block_its_artifact(
+    session_factory: SessionFactory,
+) -> None:
+    artifacts, artifact = await unrecorded(session_factory)
+
+    await artifacts.delete(artifact.meeting_id, artifact.id, by="asha@example.com")
+
+    repository = ArtifactRepository(session_factory)
+    assert await repository.get(artifact.meeting_id, artifact.id) is None

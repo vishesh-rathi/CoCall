@@ -37,7 +37,6 @@ from pptx.text.text import TextFrame, _Paragraph  # pyright: ignore[reportPrivat
 from pptx.util import Emu, Inches, Length, Pt
 
 from app.artifacts.blocks import (
-    BOLD,
     TRANSCRIPT_SOURCE,
     Block,
     ChartKind,
@@ -45,9 +44,18 @@ from app.artifacts.blocks import (
     SlideLayout,
     cited_passages,
 )
-from app.artifacts.docx import AI_NOTE, INTERNAL_WARNING, SOURCES_HEADING, byline, source_lines
 from app.artifacts.drafting import Draft
-from app.artifacts.figures import figure_of, finder, held
+from app.artifacts.figures import figure_of, held
+from app.artifacts.house_style import (
+    AI_NOTE,
+    FLAG,
+    INTERNAL_WARNING,
+    SOURCES_HEADING,
+    UNSUPPORTED_NOTE,
+    byline,
+    segments,
+    source_lines,
+)
 from app.artifacts.model import DEFAULT_THEME, Artifact, Source
 from app.artifacts.themes import (
     BLACK,
@@ -68,10 +76,8 @@ from app.artifacts.themes import (
     type_scale,
 )
 
-UNSUPPORTED_NOTE = "⚠ Not found in the call or Materials: "
 NOT_COVERED = "Not covered in the call or Materials."
 CONTINUED = " (continued)"
-FLAG = " ⚠"
 
 
 @dataclass(frozen=True, slots=True)
@@ -264,14 +270,17 @@ def _cited(block: Block, draft: Draft) -> list[str]:
 def _title_slide(deck: PresentationFile, artifact: Artifact, draft: Draft, meeting: str) -> None:
     by = byline(artifact, meeting, draft)
     internal = Source.INTERNAL in artifact.request.sources
+    flagged = draft.unsupported_in_heading
     if (layout := _style().title) is not None:
-        slide = _on_layout(deck, layout, draft.title, [draft.subtitle] if draft.subtitle else [])
+        lines = [draft.subtitle] if draft.subtitle else []
+        slide = _on_layout(deck, layout, draft.title, lines, flagged)
         # The byline and the Internal warning keep clear of the Theme's own title and
         # subtitle: at the foot if they leave room there, else at the top.
         lowest = max(((p.top or 0) + (p.height or 0) for p in slide.placeholders), default=0)
         top = _COVER_FOOT if lowest <= _COVER_FOOT - _COVER_LINE else _COVER_HEAD
         by_box = _full_width(top, Inches(0.3))
-        _write(slide, by_box, by, size=Pt(11), color=text_on(deck, layout))
+        colour = text_on(deck, layout)
+        _byline(_write(slide, by_box, by, size=Pt(11), color=colour), flagged, colour)
         if internal:
             below = top + Inches(0.4) if top == _COVER_HEAD else top - Inches(0.55)
             _warning(slide, _Box(_style().left, below, Inches(6.2), Inches(0.45)))
@@ -284,6 +293,7 @@ def _title_slide(deck: PresentationFile, artifact: Artifact, draft: Draft, meeti
         slide,
         _full_width(Inches(2.45), Inches(1.9)),
         draft.title,
+        flagged,
         size=_fit(draft.title, 40, 60),
         color=colours.on_cover,
         bold=True,
@@ -291,11 +301,20 @@ def _title_slide(deck: PresentationFile, artifact: Artifact, draft: Draft, meeti
     )
     if draft.subtitle:
         subtitle = _full_width(Inches(4.4), Inches(0.9))
-        _write(slide, subtitle, draft.subtitle, size=Pt(20), color=colours.cover_soft)
-    _write(slide, _full_width(Inches(6.2), Inches(0.5)), by, size=Pt(14), color=colours.cover_soft)
+        _write(slide, subtitle, draft.subtitle, flagged, size=Pt(20), color=colours.cover_soft)
+    foot = _full_width(Inches(6.2), Inches(0.5))
+    frame = _write(slide, foot, by, size=Pt(14), color=colours.cover_soft)
+    _byline(frame, flagged, colours.cover_soft)
     if internal:
         _warning(slide, _Box(_style().left, Inches(5.45), Inches(6.2), Inches(0.5)))
     _fade(slide)
+
+
+def _byline(frame: TextFrame, flagged: Sequence[str], colour: RGBColor) -> None:
+    """Under the byline, what the title or subtitle states that no source does."""
+    if flagged:
+        note = UNSUPPORTED_NOTE + ", ".join(flagged)
+        _rich(frame.add_paragraph(), note, size=Pt(11), color=colour)
 
 
 def _content_slide(
@@ -303,25 +322,37 @@ def _content_slide(
 ) -> None:
     content = page.slide
     if content.layout is SlideLayout.SECTION and content.covered:
-        if (layout := _style().section) is not None:
-            slide = _on_layout(deck, layout, content.title, [content.lead] if content.lead else [])
-        else:
-            slide = _new_slide(deck, background=_colours().cover)
-            _section(slide, content)
-            _footer(slide, draft.title, number, on_cover=True)
+        slide = _section_slide(deck, page, draft.title, number)
     else:
         slide = _new_slide(deck)
-        top = _headline(slide, content)
+        top = _headline(slide, content, page.flagged)
         body = _full_width(top, _BODY_BOTTOM - top)
         if content.covered:
             _LAYOUTS[content.layout](slide, content, body, page.flagged)
         else:
             _not_covered(slide, body)
         if page.on_slide:
-            _flag_note(slide, page.on_slide)
+            _flag_note(slide, page.on_slide, _colours().warning)
         _footer(slide, draft.title, number)
     _notes(slide, content, page.flagged, cited)
     _fade(slide)
+
+
+def _section_slide(deck: PresentationFile, page: Page, title: str, number: int) -> PptxSlide:
+    """A divider, on an Uploaded Theme's own section layout if it has one."""
+    content = page.slide
+    if (layout := _style().section) is not None:
+        lines = [content.lead] if content.lead else []
+        slide = _on_layout(deck, layout, content.title, lines, page.flagged)
+        colour = text_on(deck, layout)
+    else:
+        slide = _new_slide(deck, background=_colours().cover)
+        _section(slide, content, page.flagged)
+        _footer(slide, title, number, on_cover=True)
+        colour = _colours().on_cover
+    if page.on_slide:
+        _flag_note(slide, page.on_slide, colour)
+    return slide
 
 
 def _sources_slide(deck: PresentationFile, lines: Sequence[str], title: str, number: int) -> None:
@@ -350,7 +381,11 @@ def _new_slide(deck: PresentationFile, *, background: RGBColor | None = None) ->
 
 
 def _on_layout(
-    deck: PresentationFile, layout: PptxLayout, title: str, lines: Sequence[str]
+    deck: PresentationFile,
+    layout: PptxLayout,
+    title: str,
+    lines: Sequence[str],
+    flagged: Sequence[str],
 ) -> PptxSlide:
     """A slide on one of an Uploaded Theme's own layouts, in its own type and places: `title`
     in its title, `lines` in its subtitle or body; any placeholder left empty removed, so no
@@ -361,21 +396,22 @@ def _on_layout(
         kind = placeholder.placeholder_format.type
         frame: TextFrame | None = getattr(placeholder, "text_frame", None)
         if frame is not None and not titled and kind in TITLE_TYPES:
-            frame.text = title
+            _rich(frame.paragraphs[0], title, flagged)
             titled = True
         elif frame is not None and not written and lines and kind in _SUBTITLES:
             for at, line in enumerate(lines):
-                _paragraph(frame, at).text = line
+                _rich(_paragraph(frame, at), line, flagged)
             written = True
         else:
             _remove(placeholder)
     if not titled:
         box = _full_width(Inches(2.4), Inches(1.8))
-        _write(slide, box, title, size=_fit(title, 40, 60), color=_colours().ink, heading=True)
+        size, ink = _fit(title, 40, 60), _colours().ink
+        _write(slide, box, title, flagged, size=size, color=ink, heading=True)
     if lines and not written:
         frame = _text(slide, _full_width(Inches(4.4), Inches(1.2)))
         for at, line in enumerate(lines):
-            _rich(_paragraph(frame, at), line, size=Pt(18), color=_colours().muted)
+            _rich(_paragraph(frame, at), line, flagged, size=Pt(18), color=_colours().muted)
     return slide
 
 
@@ -387,12 +423,13 @@ def _remove(shape: Any) -> None:
     element.getparent().remove(element)
 
 
-def _headline(slide: PptxSlide, content: Slide) -> int:
+def _headline(slide: PptxSlide, content: Slide, flagged: Sequence[str] = ()) -> int:
     """The slide's title, the accent rule under it and its takeaway; where the body starts."""
     _write(
         slide,
         _full_width(Inches(0.4), Inches(0.9)),
         content.title,
+        flagged,
         size=_fit(content.title, 30, 55),
         color=_colours().ink,
         bold=True,
@@ -403,17 +440,18 @@ def _headline(slide: PptxSlide, content: Slide) -> int:
     if not content.lead or content.layout is SlideLayout.QUOTE:
         return Inches(1.75)
     lead = _full_width(Inches(1.6), Inches(0.65))
-    _write(slide, lead, content.lead, size=Pt(18), color=_colours().muted)
+    _write(slide, lead, content.lead, flagged, size=Pt(18), color=_colours().muted)
     return Inches(2.4)
 
 
-def _section(slide: PptxSlide, content: Slide) -> None:
+def _section(slide: PptxSlide, content: Slide, flagged: Sequence[str]) -> None:
     colours = _colours()
     _bar(slide, _Box(_style().left, Inches(2.75), Inches(1.1), Inches(0.08)), colours.cover_accent)
     _write(
         slide,
         _full_width(Inches(3.0), Inches(1.3)),
         content.title,
+        flagged,
         size=_fit(content.title, 40, 50),
         color=colours.on_cover,
         bold=True,
@@ -421,7 +459,7 @@ def _section(slide: PptxSlide, content: Slide) -> None:
     )
     if content.lead:
         lead = _full_width(Inches(4.35), Inches(1.0))
-        _write(slide, lead, content.lead, size=Pt(20), color=colours.cover_soft)
+        _write(slide, lead, content.lead, flagged, size=Pt(20), color=colours.cover_soft)
 
 
 # Layouts: each draws a slide's content in `body`, its Unsupported Figures `flagged`.
@@ -595,7 +633,7 @@ def _table(slide: PptxSlide, content: Slide, body: _Box, flagged: Sequence[str])
             if not header and figure_of(value) is not None:
                 paragraph.alignment = PP_ALIGN.RIGHT
             colour = colours.on_strong if header else colours.ink
-            _rich(paragraph, value, () if header else flagged, size=size, color=colour, bold=header)
+            _rich(paragraph, value, flagged, size=size, color=colour, bold=header)
 
 
 _PLAIN_TABLE = "{2D5ABB26-0587-4C30-8999-92F81FD0307C}"
@@ -684,10 +722,10 @@ def _footer(slide: PptxSlide, title: str, number: int, *, on_cover: bool = False
     _write(slide, right, str(number), size=Pt(10), color=colour, align=PP_ALIGN.RIGHT)
 
 
-def _flag_note(slide: PptxSlide, flagged: Sequence[str]) -> None:
+def _flag_note(slide: PptxSlide, flagged: Sequence[str], colour: RGBColor) -> None:
     note = UNSUPPORTED_NOTE + ", ".join(flagged)
     box = _full_width(_FLAG_TOP, Inches(0.45))
-    _write(slide, box, note, size=Pt(12), color=_colours().warning)
+    _write(slide, box, note, size=Pt(12), color=colour)
 
 
 def _notes(slide: PptxSlide, content: Slide, flagged: Sequence[str], cited: Sequence[str]) -> None:
@@ -788,26 +826,31 @@ def _rich(
     text: str,
     flagged: Iterable[str] = (),
     *,
-    size: Pt,
-    color: RGBColor,
+    size: Pt | None = None,
+    color: RGBColor | None = None,
     bold: bool = False,
     italic: bool = False,
     heading: bool = False,
 ) -> None:
-    """`text` as runs in the Theme's body font, or its heading font: what **marks** bold, and
-    each of `flagged` amber and highlighted where it stands, with a ⚠ after it."""
-    font = _HEADING_FONT if heading else _BODY_FONT
+    """`text` as runs: what **marks** bold, and each of `flagged` amber and highlighted where it
+    stands, with a ⚠ after it. In a `size` of ours, they take the Theme's body font, or its
+    heading font; without one, a layout's placeholder keeps its own type."""
+    themed = size is not None
+    font = (_HEADING_FONT if heading else _BODY_FONT) if themed else None
     warning = _colours().warning
-    pattern = finder(flagged)
-    for n, part in enumerate(text.split(BOLD)):
-        strong = bold or n % 2 == 1
-        at = 0
-        for match in pattern.finditer(part) if pattern else ():
-            _run(paragraph, part[at : match.start()], size, color, font, bold=strong, italic=italic)
-            _run(paragraph, match.group(), size, warning, font, bold=True, italic=italic, flag=True)
+    for segment in segments(text, flagged):
+        _run(
+            paragraph,
+            segment.text,
+            size,
+            warning if segment.flagged else color,
+            font,
+            bold=segment.flagged or bold or segment.bold or (False if themed else None),
+            italic=italic if themed else None,
+            flag=segment.flagged,
+        )
+        if segment.closes:
             _run(paragraph, FLAG, _flag_size(size), warning, font, bold=False, italic=False)
-            at = match.end()
-        _run(paragraph, part[at:], size, color, font, bold=strong, italic=italic)
 
 
 _HEADING_FONT = "+mj-lt"
@@ -819,23 +862,24 @@ follows a change of them in PowerPoint too."""
 def _run(
     paragraph: _Paragraph,
     text: str,
-    size: Pt,
-    color: RGBColor,
-    font: str,
+    size: Pt | None,
+    color: RGBColor | None,
+    font: str | None,
     *,
-    bold: bool,
-    italic: bool,
+    bold: bool | None,
+    italic: bool | None,
     flag: bool = False,
 ) -> None:
-    if not text:
-        return
     run = paragraph.add_run()
     run.text = text
-    run.font.size = _scaled(size)
+    if size is not None:
+        run.font.size = _scaled(size)
     run.font.bold = bold
     run.font.italic = italic
-    run.font.color.rgb = color
-    run.font.name = font
+    if color is not None:
+        run.font.color.rgb = color
+    if font is not None:
+        run.font.name = font
     if flag:
         highlight = _xml(
             f'<a:highlight {nsdecls("a")}><a:srgbClr val="{_colours().flag_fill}"/></a:highlight>'
@@ -849,8 +893,10 @@ def _scaled(size: Pt) -> Pt:
     return Pt(round(size.pt * _style().type_scale * 2) / 2)
 
 
-def _flag_size(size: Pt) -> Pt:
+def _flag_size(size: Pt | None) -> Pt:
     """The ⚠ after a figure: small beside large type, so it never wraps onto a line of its own."""
+    if size is None:
+        return Pt(10)
     return Pt(min(size.pt, max(10, size.pt * 2 / 5)))
 
 

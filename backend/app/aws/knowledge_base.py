@@ -112,10 +112,7 @@ class BedrockKnowledgeBase:
         )
 
     async def ingest(self, documents: Sequence[Document]) -> None:
-        async with anyio.create_task_group() as uploads:
-            for document in documents:
-                if document.content is not None:
-                    uploads.start_soon(self._upload, document)
+        await self._upload_all([d for d in documents if d.content is not None])
         for batch in batched(documents, _BATCH, strict=False):
             response = await _call(
                 self._agent.ingest_knowledge_base_documents,
@@ -127,6 +124,18 @@ class BedrockKnowledgeBase:
                 status = _status(detail)
                 if status.state is DocumentState.FAILED:
                     raise KnowledgeBaseError(f"AWS refused a document: {status.reason}")
+
+    async def _upload_all(self, documents: Sequence[Document]) -> None:
+        failure: BaseException | None = None
+        try:
+            async with anyio.create_task_group() as uploads:
+                for document in documents:
+                    uploads.start_soon(self._upload, document)
+        except* KnowledgeBaseError as failures:
+            # The port raises KnowledgeBaseError itself, not the task group's wrapper.
+            failure = failures.exceptions[0]
+        if failure is not None:
+            raise failure
 
     async def _upload(self, document: Document) -> None:
         assert document.content is not None

@@ -22,6 +22,7 @@ from tests.fakes.chat import FakeChat
 from tests.fakes.page_socket import FakePage
 from tests.fakes.spoken_answers import Answering
 from tests.fakes.synthesis import FakeBulbul
+from tests.waiting import until
 
 MEETING = uuid4()
 ASHA = Participant("1", "Asha")
@@ -114,7 +115,7 @@ async def rig(
         if phrases_ready:
             for language in ("en-IN", "hi-IN"):
                 phrases.prepare(language)
-                await phrases.ready(language)
+                await until(lambda code=language: phrases.searching(code) is not None)
         serving = asyncio.create_task(pages.serve(MEETING, page))
         await asyncio.sleep(0)
         try:

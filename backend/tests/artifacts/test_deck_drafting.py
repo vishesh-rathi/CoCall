@@ -17,12 +17,12 @@ from app.artifacts import (
     ChartKind,
     DeckDrafter,
     DeckLimits,
-    Drafter,
     Length,
     Outline,
     Revision,
     SlideLayout,
     Source,
+    SourceGatherer,
     Version,
     VersionStatus,
 )
@@ -97,7 +97,7 @@ def answering(*answers: dict[str, Any]) -> ScriptedModel:
 
 def drafter(model: ScriptedModel, sources: Sources, **limits: Any) -> DeckDrafter:
     return DeckDrafter(
-        model, Drafter(model, sources.transcripts, sources.materials), DeckLimits(**limits)
+        model, SourceGatherer(sources.transcripts, sources.materials), DeckLimits(**limits)
     )
 
 
@@ -322,3 +322,27 @@ async def test_a_revision_rewrites_the_whole_deck_from_the_current_one(
     assert "This is a Revision" in request.system
     assert draft.blocks[0].slide is not None
     assert draft.blocks[0].slide.points == ("Pilot in January", "Review in February")
+
+
+async def test_a_quote_slide_with_no_quote_leaves_no_empty_quotation(
+    session_factory: SessionFactory,
+) -> None:
+    sources = await stored_meeting(session_factory, SAID)
+    model = answering(deck(slide("quote", speaker="Priya", points=["Pilot agreed"])))
+
+    draft = await drafter(model, sources).draft(artifact(sources))
+
+    assert draft.blocks[0].slide is not None
+    assert draft.blocks[0].slide.points == ("Pilot agreed",)
+
+
+async def test_an_invented_figure_in_the_decks_title_is_counted(
+    session_factory: SessionFactory,
+) -> None:
+    sources = await stored_meeting(session_factory, SAID)
+    answer = deck(slide(points=["Pilot with 20 seats"])) | {"title": "A ₹90 Lakh Proposal"}
+
+    draft = await drafter(answering(answer), sources).draft(artifact(sources))
+
+    assert draft.unsupported_in_heading == ("₹90 Lakh",)
+    assert draft.unsupported_figures == 1

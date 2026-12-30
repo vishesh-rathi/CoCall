@@ -150,8 +150,8 @@ class SpeechPipeline:
     ) -> MeetingSpeechReport:
         """Consume the meeting's audio until it ends, delivering each Utterance to `sink`.
 
-        Raises RecognitionRefusedError if the service rejects our credentials;
-        nothing else ends it early.
+        Raises an ExceptionGroup of RecognitionRefusedError (nested as the task groups are) if
+        the service rejects our credentials; nothing else ends it early.
         """
         utterances: asyncio.Queue[Utterance | None] = asyncio.Queue()
         speakers: dict[str, _Speaker] = {}
@@ -524,49 +524,75 @@ class _Speaker:
 
     async def _handle(self, events: Iterable[SpeechEvent]) -> None:
         for event in events:
-            match event:
-                case SpeechStarted(at, pre_roll):
-                    first = _Piece([pre_roll], started_at=at, voiced_upto=1)
-                    self._current = _OpenUtterance(at, [first])
-                    self._tell_later(SpeakingBegan(self.meeting_id, self.participant, at))
-                    await self._sync(self._current)
-                case SpeechAudio(pcm, voiced):
-                    if self._current is not None:
-                        piece = self._current.piece
-                        piece.audio.append(pcm)
-                        if voiced:
-                            # Quiet held back before it goes too: a pause between words.
-                            piece.voiced_upto = len(piece.audio)
-                        await self._sync(self._current)
-                case SpeechSplit(at):
-                    if self._current is not None:
-                        self._piece_ends(self._current, at)
-                        await self._sync(self._current, piece_ends=True)
-                        self._current.pieces.append(_Piece(started_at=at))
-                        await self._resend_lost()
-                case SpeechGap(pause):
-                    if self._current is not None:
-                        # Pieces cut in this one pause (a quiet tail past a limit) share it.
-                        for cut in self._current.pieces[:-1]:
-                            if cut.pause_after is None:
-                                cut.pause_after = pause
-                case SpeechEnded(at):
-                    if (utterance := self._current) is not None:
-                        self._piece_ends(utterance, at)
-                        await self._sync(utterance, piece_ends=True)
-                        utterance.ended_at = at
-                        await self._resend_whole(utterance)
-                        self._publish_if_complete(utterance)
-                    self._current = None
-                    self._last_spoke_at = loop_seconds()
-                case SpeechResumed(at):
-                    self._tell_later(SpeakingBegan(self.meeting_id, self.participant, at))
-                case SpeechPaused(at):
-                    self._tell_later(SpeakingPaused(self.meeting_id, self.participant, at))
-                case SpeechVoiced(since, voiced, over):
-                    # At once: it can't wait behind speech still awaiting its text.
-                    self._tell(VoicedFor(self.meeting_id, self.participant, since, voiced, over))
+            if isinstance(event, SpeechResumed | SpeechPaused | SpeechVoiced):
+                self._signal(event)
+            else:
+                await self._assemble(event)
         self._tell_heard()
+
+    def _signal(self, event: SpeechResumed | SpeechPaused | SpeechVoiced) -> None:
+        match event:
+            case SpeechResumed(at):
+                self._tell_later(SpeakingBegan(self.meeting_id, self.participant, at))
+            case SpeechPaused(at):
+                self._tell_later(SpeakingPaused(self.meeting_id, self.participant, at))
+            case SpeechVoiced(since, voiced, over):
+                # At once: it can't wait behind speech still awaiting its text.
+                self._tell(VoicedFor(self.meeting_id, self.participant, since, voiced, over))
+
+    async def _assemble(
+        self, event: SpeechStarted | SpeechAudio | SpeechSplit | SpeechGap | SpeechEnded
+    ) -> None:
+        if isinstance(event, SpeechStarted):
+            await self._utterance_starts(event)
+            return
+        utterance = self._current
+        if utterance is None:
+            return
+        match event:
+            case SpeechAudio(pcm, voiced):
+                await self._speech_continues(utterance, pcm, voiced)
+            case SpeechSplit(at):
+                await self._split(utterance, at)
+            case SpeechGap(pause):
+                self._gap(utterance, pause)
+            case SpeechEnded(at):
+                await self._utterance_ends(utterance, at)
+
+    async def _utterance_starts(self, event: SpeechStarted) -> None:
+        first = _Piece([event.pre_roll], started_at=event.at, voiced_upto=1)
+        self._current = _OpenUtterance(event.at, [first])
+        self._tell_later(SpeakingBegan(self.meeting_id, self.participant, event.at))
+        await self._sync(self._current)
+
+    async def _speech_continues(self, utterance: _OpenUtterance, pcm: bytes, voiced: bool) -> None:
+        piece = utterance.piece
+        piece.audio.append(pcm)
+        if voiced:
+            # Quiet held back before it goes too: a pause between words.
+            piece.voiced_upto = len(piece.audio)
+        await self._sync(utterance)
+
+    async def _split(self, utterance: _OpenUtterance, at: datetime) -> None:
+        self._piece_ends(utterance, at)
+        await self._sync(utterance, piece_ends=True)
+        utterance.pieces.append(_Piece(started_at=at))
+        await self._resend_lost()
+
+    def _gap(self, utterance: _OpenUtterance, pause: timedelta) -> None:
+        # Pieces cut in this one pause (a quiet tail past a limit) share it.
+        for cut in utterance.pieces[:-1]:
+            if cut.pause_after is None:
+                cut.pause_after = pause
+
+    async def _utterance_ends(self, utterance: _OpenUtterance, at: datetime) -> None:
+        self._piece_ends(utterance, at)
+        await self._sync(utterance, piece_ends=True)
+        utterance.ended_at = at
+        await self._resend_whole(utterance)
+        self._publish_if_complete(utterance)
+        self._current = None
+        self._last_spoke_at = loop_seconds()
 
     async def _resend_whole(self, utterance: _OpenUtterance) -> None:
         """Send the ended Utterance's speech again as one, so Sarvam punctuates its sentences
@@ -672,6 +698,8 @@ class _Speaker:
     def _forget(self, piece: _Piece) -> None:
         """`piece` is to be sent again from the start: whatever its old stream did is moot."""
         self._awaiting.pop((piece.serial, piece.idx), None)
+        # The stream may have reported closing first, queuing it to be sent again too.
+        self._replay = [(u, queued) for u, queued in self._replay if queued is not piece]
         piece.stream, piece.ended, piece.done, piece.final = None, False, False, None
 
     async def _push(self, utterance: _OpenUtterance, piece: _Piece, piece_ends: bool) -> None:
@@ -735,8 +763,9 @@ class _Speaker:
     async def _settle(self, rehearing: Rehearing, awaited: _Awaited, final: Final) -> None:
         piece = awaited.piece
         pcm = b"".join(piece.audio[: piece.sent])
-        piece.final = await rehearing.settled(final, pcm, self._opened_with)
-        if piece.final.text != final.text:
+        heard = await rehearing.settled(final, pcm, self._opened_with)
+        piece.final = heard.final
+        if heard.billed:
             self._reheard += pcm_duration(len(pcm))
         piece.done = True
         self._publish_if_complete(awaited.utterance)

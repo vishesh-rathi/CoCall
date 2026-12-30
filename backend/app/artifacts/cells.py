@@ -4,7 +4,7 @@ The drafter uses it to say which values calculations can't read, and the workboo
 cell, so the two always agree on what a formula or a total will see.
 """
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import date
 from decimal import Decimal
 
@@ -12,7 +12,7 @@ from app.artifacts.figures import figure_of
 from app.artifacts.formulas import Formula
 from app.artifacts.model import Column, ColumnType
 from app.core.currencies import Currency
-from app.export.numbers import dates_in
+from app.core.dates import dates_in
 
 type CellValue = int | float | date
 
@@ -68,12 +68,24 @@ def single(column: Column) -> str:
 
 
 def currencies_read(
-    formula: Formula, row: Sequence[str], columns: Sequence[Column]
+    formula: Formula,
+    row: Sequence[str],
+    columns: Sequence[Column],
+    formulas: Mapping[int, Formula],
 ) -> frozenset[Currency]:
-    """The currencies of the amounts `formula` reads in `row`."""
+    """The currencies of the amounts `formula` rests on in `row`, itself or through the other
+    `formulas`."""
     found: set[Currency] = set()
-    for at in formula.cells:
-        if at < len(row) and columns[at].type is ColumnType.CURRENCY:
+    pending = list(formula.reads)
+    seen: set[int] = set()
+    while pending:
+        at = pending.pop()
+        if at in seen:
+            continue
+        seen.add(at)
+        if at in formulas:
+            pending += formulas[at].reads
+        elif at < len(row) and columns[at].type is ColumnType.CURRENCY:
             figure = figure_of(row[at]) if row[at] else None
             if figure and figure.currency:
                 found.add(figure.currency)

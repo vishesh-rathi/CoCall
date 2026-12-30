@@ -2,7 +2,7 @@
 
 from collections.abc import Sequence
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 from app.llm import Model, untrusted
 
@@ -22,7 +22,8 @@ uses. Skip common words a speech recogniser already knows. Most distinctive firs
 
 
 class _Keyterms(BaseModel):
-    keyterms: list[str] = Field(max_length=MAX_KEYTERMS)
+    # Not limited in the schema: a provider that ignores a limit would fail the whole answer.
+    keyterms: list[str]
 
 
 async def pick_keyterms(model: Model, text: str) -> Sequence[str]:

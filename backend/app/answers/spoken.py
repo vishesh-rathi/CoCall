@@ -4,9 +4,11 @@ in between if the model asks for one."""
 import logging
 from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from contextlib import aclosing
+from dataclasses import dataclass
+from enum import Enum, auto
 
 from app.answers.gathered import Gathered
-from app.answers.guardrails import SourceFigures, dropped, source_figures, unsafe_reason
+from app.answers.guardrails import SourceFigures, dropped, unsafe_reason
 from app.answers.prompts import (
     ARTIFACT_MARK,
     SEARCH_END,
@@ -37,10 +39,8 @@ async def spoken_text(
     """`system` gives the instructions with what they say of the web; `look_up` answers a query
     with a prompt preamble and the pages it came from; `refusal` words the fixed reply to an
     Artifact asked for aloud."""
-    figures = gathered.meeting_figures()
-    query: str | None = None
-    refused = False
-    held = ""
+    screening = _Screening(gathered.meeting_figures())
+    asked: _Mark = None
     first = model.stream(
         task="speak-answer",
         system=system(SPOKEN_WEB_OFFER if gathered.web else ""),
@@ -49,43 +49,86 @@ async def spoken_text(
     )
     async with aclosing(first):
         async for delta in first:
-            held += delta
-            lead = held.lstrip()
-            if _marks(lead, ARTIFACT_MARK):
-                if lead.startswith(ARTIFACT_MARK):
-                    refused = True
-                    break
-                continue  # Perhaps the Artifact mark: wait for the rest of it.
-            if gathered.web and _marks(lead, SEARCH_MARK):
-                if SEARCH_END in lead or len(lead) > _MAX_MARK_CHARS:
-                    query = lead.removeprefix(SEARCH_MARK).split(SEARCH_END, 1)[0].strip()
-                    break
-                continue  # Perhaps the search mark: wait for the rest of it.
-            whole, held = cut(held)
-            for sentence in _screened(whole, figures):
+            screening.held += delta
+            asked = _reply_mark(screening.held.lstrip(), gathered.web)
+            if isinstance(asked, _Artifact | _Search):
+                break
+            for sentence in screening.ready() if asked is None else []:
                 yield sentence
-    if refused:
+    if asked is _Artifact.ASKED:
         log.info("Refused an Artifact request asked aloud in meeting %s", gathered.meeting_id)
         yield await refusal()
         return
-    if query is not None:
-        looked_up, found = await look_up(query)
-        figures |= source_figures(s.text for s in found)
-        held = ""
+    if isinstance(asked, _Search):
+        looked_up, found = await look_up(asked.query)
         second = model.stream(
             task="speak-answer-from-web",
             system=system(SPOKEN_WEB_FOUND),
             prompt=looked_up + prompt,
             max_output_tokens=SPOKEN_OUTPUT_TOKENS,
         )
-        async with aclosing(second):
-            async for delta in second:
-                whole, held = cut(held + delta)
-                for sentence in _screened(whole, figures):
-                    yield sentence
-    whole, rest = cut(held)
-    for sentence in _screened([*whole, rest], figures):
+        screening = _Screening(gathered.meeting_figures(found))
+        async with aclosing(_sayable(second, screening)) as sentences:
+            async for sentence in sentences:
+                yield sentence
+    for sentence in screening.rest():
         yield sentence
+
+
+async def _sayable(reply: AsyncGenerator[str], screening: "_Screening") -> AsyncGenerator[str]:
+    """The whole sentences of `reply` that may be said, as they are written; what is left
+    unfinished stays held in `screening`."""
+    async with aclosing(reply):
+        async for delta in reply:
+            screening.held += delta
+            for sentence in screening.ready():
+                yield sentence
+
+
+class _Waiting(Enum):
+    FOR_THE_REST = auto()
+    """The reply so far may still become a mark."""
+
+
+class _Artifact(Enum):
+    ASKED = auto()
+
+
+@dataclass(frozen=True, slots=True)
+class _Search:
+    query: str
+
+
+type _Mark = _Waiting | _Artifact | _Search | None
+"""What a reply so far asks for; None when it is an answer to say."""
+
+
+def _reply_mark(lead: str, web: bool) -> _Mark:
+    if _marks(lead, ARTIFACT_MARK):
+        return _Artifact.ASKED if lead.startswith(ARTIFACT_MARK) else _Waiting.FOR_THE_REST
+    if not (web and _marks(lead, SEARCH_MARK)):
+        return None
+    if SEARCH_END not in lead and len(lead) <= _MAX_MARK_CHARS:
+        return _Waiting.FOR_THE_REST
+    return _Search(lead.removeprefix(SEARCH_MARK).split(SEARCH_END, 1)[0].strip())
+
+
+@dataclass(slots=True)
+class _Screening:
+    """A reply as it streams in: what is `held` of it, and the figures it may state."""
+
+    figures: SourceFigures
+    held: str = ""
+
+    def ready(self) -> list[str]:
+        """The whole sentences held that may be said, taken out of it."""
+        whole, self.held = cut(self.held)
+        return _screened(whole, self.figures)
+
+    def rest(self) -> list[str]:
+        """Everything still held that may be said, at the end of the reply."""
+        whole, unfinished = cut(self.held)
+        return _screened([*whole, unfinished], self.figures)
 
 
 def _marks(lead: str, mark: str) -> bool:

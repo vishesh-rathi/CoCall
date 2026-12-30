@@ -60,6 +60,9 @@ class AnswerLimits:
     (security review F2); the recent part of the call is what such questions are about."""
 
 
+DEFAULT_ANSWER_LIMITS = AnswerLimits()
+
+
 @dataclass(frozen=True, slots=True)
 class Answer:
     text: str
@@ -107,7 +110,7 @@ class Answers:
         fast_model: Model,
         transcripts: TranscriptRepository,
         materials: MeetingMaterials,
-        limits: AnswerLimits = AnswerLimits(),
+        limits: AnswerLimits = DEFAULT_ANSWER_LIMITS,
         *,
         voice_model: StreamingModel | None = None,
         meeting_model: Model | None = None,
@@ -176,7 +179,44 @@ class Answers:
         )
         if gathered is None:
             return Answer(text=DECLINED, found=False)
+        answer, found_online = await self._written(
+            gathered, audience, history, on_searching=on_searching
+        )
+        if answer.artifact_request:
+            log.info("Refused an Artifact request asked in meeting %s", meeting_id)
+            refusal = await self._refusal(meeting_id) if meeting_wide else USE_THE_CARD
+            return Answer(text=refusal, found=False)
+        # Also as it was before the search: indexing may have finished since, too late for it.
+        indexing = not answer.found and (
+            gathered.indexing or await self._materials.indexing(meeting_id, audience)
+        )
+        cited, used = _rests_on(answer, gathered.passages, found_online)
+        text = answer.answer.strip()
         if meeting_wide:
+            text = _for_meeting(text, gathered, found_online, cited, used, more_soon=indexing)
+            if not await self._may_go_out(gathered, text):
+                return Answer(text=DECLINED, found=False)
+        elif indexing:
+            text = f"{text} {STILL_INDEXING}".strip()
+        return Answer(
+            text=text,
+            found=answer.found,
+            from_transcript=answer.found and answer.from_transcript,
+            citations=cited,
+            web_sources=used,
+        )
+
+    async def _written(
+        self,
+        gathered: Gathered,
+        audience: Audience,
+        history: Sequence[Exchange],
+        *,
+        on_searching: Searching | None,
+    ) -> tuple[_ModelAnswer, list[WebSource]]:
+        """The model's answer, written again from the web if it asked to look something up, and
+        the pages it then had."""
+        if audience is Audience.MEETING:
             model, rules = self._meeting_model, prompts.IN_MEETING
             transcript_chars = self._limits.meeting_transcript_chars
         else:
@@ -190,50 +230,26 @@ class Answers:
             schema=_ModelAnswer,
             max_output_tokens=ANSWER_OUTPUT_TOKENS,
         )
-        if answer.artifact_request:
-            log.info("Refused an Artifact request asked in meeting %s", meeting_id)
-            refusal = await self._refusal(meeting_id) if meeting_wide else USE_THE_CARD
-            return Answer(text=refusal, found=False)
-        found_online: list[WebSource] = []
-        if gathered.web and answer.web_query.strip():
-            looked_up, found_online = await self._look_up(
-                gathered, on_searching, answer.web_query, fetch=True
-            )
-            answer = await model.answer(
-                task="answer-question-from-web",
-                system=prompts.ROLE + prompts.WEB_FOUND + rules,
-                prompt=looked_up + prompt,
-                schema=_ModelAnswer,
-                max_output_tokens=ANSWER_OUTPUT_TOKENS,
-            )
-        # Also as it was before the search: indexing may have finished since, too late for it.
-        indexing = not answer.found and (
-            gathered.indexing or await self._materials.indexing(meeting_id, audience)
+        if answer.artifact_request or not (gathered.web and answer.web_query.strip()):
+            return answer, []
+        looked_up, found_online = await self._look_up(
+            gathered, on_searching, answer.web_query, fetch=True
         )
-        cited: tuple[Passage, ...] = ()
-        used: tuple[WebSource, ...] = ()
-        if answer.found:
-            # Only passages and results really retrieved: a model can make up an id.
-            retrieved = {prompts.passage_id(n): p for n, p in enumerate(gathered.passages, 1)}
-            cited = tuple(dict.fromkeys(retrieved[i] for i in answer.passages if i in retrieved))
-            online = {web_id(n): source for n, source in enumerate(found_online, 1)}
-            used = tuple(dict.fromkeys(online[i] for i in answer.web_results if i in online))
-        text = answer.answer.strip()
-        if meeting_wide:
-            text = _for_meeting(text, gathered, found_online, cited, used, more_soon=indexing)
-            if not await self._may_post(meeting_id, question, text) or not await self._still_shared(
-                meeting_id, gathered.passages
-            ):
-                return Answer(text=DECLINED, found=False)
-        elif indexing:
-            text = f"{text} {STILL_INDEXING}".strip()
-        return Answer(
-            text=text,
-            found=answer.found,
-            from_transcript=answer.found and answer.from_transcript,
-            citations=cited,
-            web_sources=used,
+        answer = await model.answer(
+            task="answer-question-from-web",
+            system=prompts.ROLE + prompts.WEB_FOUND + rules,
+            prompt=looked_up + prompt,
+            schema=_ModelAnswer,
+            max_output_tokens=ANSWER_OUTPUT_TOKENS,
         )
+        return answer, found_online
+
+    async def _may_go_out(self, gathered: Gathered, text: str) -> bool:
+        """Whether a chat answer passes moderation and what it was written from is still
+        shared; raises ModelError if moderation can't tell."""
+        return await self._may_post(
+            gathered.meeting_id, gathered.question, text
+        ) and await self._still_shared(gathered.meeting_id, gathered.passages)
 
     async def _still_shared(self, meeting_id: MeetingId, passages: Sequence[Passage]) -> bool:
         # Even uncited passages influenced the model. Recheck them after generation.
@@ -518,6 +534,20 @@ async def _once_allowed(
         aclose = getattr(text, "aclose", None)
         if aclose is not None:
             await aclose()
+
+
+def _rests_on(
+    answer: _ModelAnswer, passages: Sequence[Passage], found_online: Sequence[WebSource]
+) -> tuple[tuple[Passage, ...], tuple[WebSource, ...]]:
+    """The passages and pages the answer cites, of those really retrieved: a model can make up
+    an id."""
+    if not answer.found:
+        return (), ()
+    retrieved = {prompts.passage_id(n): p for n, p in enumerate(passages, 1)}
+    cited = tuple(dict.fromkeys(retrieved[i] for i in answer.passages if i in retrieved))
+    online = {web_id(n): source for n, source in enumerate(found_online, 1)}
+    used = tuple(dict.fromkeys(online[i] for i in answer.web_results if i in online))
+    return cited, used
 
 
 def _for_meeting(

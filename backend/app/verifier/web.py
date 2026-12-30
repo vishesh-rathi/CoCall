@@ -11,7 +11,6 @@ from xml.sax.saxutils import quoteattr
 from pydantic import BaseModel
 
 from app.core.web import (
-    EXCLUDED_DOMAINS,
     Page,
     SearchResult,
     WebLimitReachedError,
@@ -19,7 +18,9 @@ from app.core.web import (
     WebSearchError,
     domain_of,
     excluded,
+    pages_by_address,
     same_page,
+    search_allowed,
 )
 from app.llm import Model, ModelError, untrusted
 from app.privacy import private_safe_query
@@ -170,16 +171,13 @@ async def web_finding(
 
 
 async def _sources(web: WebSearch, query: str, limits: WebLimits) -> list[_Source]:
-    results = [
-        r for r in await web.search(query, exclude_domains=EXCLUDED_DOMAINS) if not excluded(r.url)
-    ][: limits.results_judged]
+    results = await search_allowed(web, query, limit=limits.results_judged)
     if not results:
         return []
-    # A fetched page may report its URL redirected or normalised: matched loosely, and judged
-    # under the URL it was really fetched from.
-    pages = {same_page(page.url): page for page in await web.fetch([r.url for r in results])}
+    # Matched loosely, and judged under the URL a page was really fetched from.
+    pages = await pages_by_address(web, [r.url for r in results])
     found = [(r, pages.get(same_page(r.url))) for r in results]
-    return [_Source(r, page) for r, page in found if page is not None and not excluded(page.url)]
+    return [_Source(r, page) for r, page in found if page is not None]
 
 
 def _judge_prompt(sources: Sequence[_Source], claim: str, said_by: str, page_chars: int) -> str:

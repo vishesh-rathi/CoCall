@@ -8,7 +8,7 @@ import pytest
 from app.bridge import ChatMessage
 from app.core.chat import TOO_MANY_QUESTIONS
 from app.core.db import SessionFactory
-from app.core.lifetimes import MeetingLifetimes
+from app.core.lifetimes import MeetingLifetimes, Mute
 from app.invocations import ChatInvocations, InvocationLimits, InvocationRates, question_in
 from app.invocations.chat import COULDNT_ANSWER, HOW_TO_ASK, LOOKING_IT_UP
 from app.transcript.model import MeetingId, Participant
@@ -242,8 +242,9 @@ async def test_a_question_waiting_its_turn_when_chat_is_muted_is_dropped(
     chat = SlowChat()
     sources = await stored_meeting(session_factory, "Let's talk pricing.")
     single = InvocationLimits(per_meeting_per_minute=10, per_sender_per_minute=10, max_concurrent=1)
+    lifetimes = MeetingLifetimes()
     invocations = ChatInvocations(
-        sources.answers(answering("40 lakh.")), chat, single, lifetimes=MeetingLifetimes()
+        sources.answers(answering("40 lakh.")), chat, single, lifetimes=lifetimes
     )
 
     async with anyio.create_task_group() as tasks:
@@ -251,7 +252,7 @@ async def test_a_question_waiting_its_turn_when_chat_is_muted_is_dropped(
         await anyio.sleep(0.1)
         tasks.start_soon(invocations.handle, sources.meeting_id, said("@CoCall and now?"))
         await anyio.sleep(0.05)
-        invocations.mute(sources.meeting_id, True)
+        lifetimes.mute(sources.meeting_id, Mute.CHAT, True)
         release.set()
 
     assert len(chat.posted) == 1
@@ -300,18 +301,17 @@ async def test_muted_chat_answers_ignore_invocations_until_unmuted(
     model = answering("Pricing is in the deck.")
     chat = FakeChat()
     sources = await stored_meeting(session_factory, "Let's talk pricing.")
-    invocations = ChatInvocations(
-        sources.answers(model), chat, LIMITS, lifetimes=MeetingLifetimes()
-    )
+    lifetimes = MeetingLifetimes()
+    invocations = ChatInvocations(sources.answers(model), chat, LIMITS, lifetimes=lifetimes)
 
-    invocations.mute(sources.meeting_id, True)
+    lifetimes.mute(sources.meeting_id, Mute.CHAT, True)
     await invocations.handle(sources.meeting_id, said("@CoCall price?"))
 
     assert invocations.is_muted(sources.meeting_id)
     assert chat.posted == [] and model.requests == []
     assert "chat answers are muted" in caplog.text
 
-    invocations.mute(sources.meeting_id, False)
+    lifetimes.mute(sources.meeting_id, Mute.CHAT, False)
     await invocations.handle(sources.meeting_id, said("@CoCall price?"))
 
     assert chat.messages == ["Pricing is in the deck."]
@@ -324,13 +324,12 @@ async def test_a_muted_invocation_spends_none_of_the_senders_limit(
     chat = FakeChat()
     sources = await stored_meeting(session_factory, "Let's talk pricing.")
     one_each = InvocationLimits(per_meeting_per_minute=10, per_sender_per_minute=1)
-    invocations = ChatInvocations(
-        sources.answers(model), chat, one_each, lifetimes=MeetingLifetimes()
-    )
+    lifetimes = MeetingLifetimes()
+    invocations = ChatInvocations(sources.answers(model), chat, one_each, lifetimes=lifetimes)
 
-    invocations.mute(sources.meeting_id, True)
+    lifetimes.mute(sources.meeting_id, Mute.CHAT, True)
     await invocations.handle(sources.meeting_id, said("@CoCall price?"))
-    invocations.mute(sources.meeting_id, False)
+    lifetimes.mute(sources.meeting_id, Mute.CHAT, False)
     await invocations.handle(sources.meeting_id, said("@CoCall price?"))
 
     assert len(chat.posted) == 1
@@ -342,8 +341,19 @@ async def test_a_meeting_over_forgets_its_mute(session_factory: SessionFactory) 
     invocations = ChatInvocations(
         sources.answers(answering("Hi")), FakeChat(), LIMITS, lifetimes=lifetimes
     )
-    invocations.mute(sources.meeting_id, True)
+    lifetimes.mute(sources.meeting_id, Mute.CHAT, True)
 
     await lifetimes.over(sources.meeting_id)
 
     assert not invocations.is_muted(sources.meeting_id)
+
+
+async def test_an_answer_that_opens_by_naming_the_agent_is_not_a_new_invocation(
+    session_factory: SessionFactory,
+) -> None:
+    model = answering("Hey @CoCall here: pricing is shared.")
+
+    chat, _ = await invoke(session_factory, model, "@CoCall price?")
+
+    [(_, posted)] = chat.posted
+    assert question_in(posted) is None

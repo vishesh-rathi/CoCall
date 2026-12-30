@@ -16,9 +16,9 @@ from array import array
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
-import anyio
 import anyio.abc
 
+from app.core.background import in_background
 from app.transcript.model import indian_language
 
 log = logging.getLogger(__name__)
@@ -146,21 +146,15 @@ class Phrases:
         self._apologies: dict[str, bytes] = {}
         self._searching: dict[str, bytes] = {}
         self._disclaimers: dict[str, bytes] = {}
-        self._preparing: dict[str, anyio.Event] = {}
+        self._preparing: set[str] = set()
 
     def prepare(self, language: str | None) -> None:
         """Start synthesising the language's phrases unless they are ready or on their way."""
         code = phrase_language(language)
         if code in self._apologies or code in self._preparing:
             return
-        self._preparing[code] = anyio.Event()
-        self._background.start_soon(self._prepare, code)
-
-    async def ready(self, language: str | None) -> None:
-        """Wait for the language's phrases, if they are being prepared."""
-        prepared = self._preparing.get(phrase_language(language))
-        if prepared is not None:
-            await prepared.wait()
+        self._preparing.add(code)
+        in_background(self._background, self._prepare, code)
 
     def searching(self, language: str | None) -> bytes | None:
         return self._searching.get(phrase_language(language))
@@ -176,7 +170,7 @@ class Phrases:
         try:
             await self._prepared(code)
         finally:
-            self._preparing.pop(code).set()
+            self._preparing.discard(code)
 
     async def _prepared(self, code: str) -> None:
         wording = WORDINGS[code]

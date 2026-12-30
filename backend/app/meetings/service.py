@@ -2,8 +2,7 @@
 
 import logging
 import secrets
-from collections.abc import AsyncGenerator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
@@ -13,7 +12,7 @@ import anyio
 from app.accounts import User, UserId
 from app.bridge import AgentNotSentError, BotPhase, BotStatus
 from app.core.audit import retained_since
-from app.core.lifetimes import MeetingLifetimes
+from app.core.lifetimes import MeetingLifetimes, Mute
 from app.core.locks import KeyedLocks, meeting_files
 from app.core.rate_limit import RateLimitedError, RateLimiter
 from app.meetings.access import can_manage, can_view
@@ -30,6 +29,7 @@ type VoicePageUrlFor = Callable[[str], str]
 type AccountOf = Callable[[UserId], Awaitable[User | None]]
 type Hearing = Callable[[MeetingId, datetime | None], bool]
 """Whether a meeting in call since then is being heard, or may be again."""
+type OnVoiceMuted = Callable[[MeetingId, bool], Awaitable[None]]
 
 log = logging.getLogger(__name__)
 
@@ -195,6 +195,12 @@ class Meetings:
         self._joining_call = KeyedLocks[str]()
         self._hearing: Hearing = lambda _meeting_id, _in_call_since: True
         self._mute_changes = KeyedLocks[MeetingId]()
+        self._voice_mutes: list[OnVoiceMuted] = []
+
+    def when_voice_muted(self, listener: OnVoiceMuted) -> None:
+        """`listener` hears of each meeting's voice being muted or unmuted, as `lifetimes`
+        already has it."""
+        self._voice_mutes.append(listener)
 
     def heard_through(self, hearing: Hearing) -> None:
         """`hearing` says whether a call's audio still comes in; until set, it always does."""
@@ -424,19 +430,28 @@ class Meetings:
             if permanently:
                 await self._purge(meeting_id, by=user.email)
 
-    @asynccontextmanager
-    async def changing_mutes(
-        self, meeting_id: MeetingId, *, voice: bool | None = None, chat: bool | None = None
-    ) -> AsyncGenerator[None]:
-        """Apply live changes in database commit order, even across concurrent Panels."""
+    async def mute(self, meeting_id: MeetingId, what: Mute, muted: bool) -> None:
+        """Mute or unmute the Agent's voice or chat answers, stored so a restart keeps it, and in
+        effect at once. One change at a time per meeting, so what is in effect is what was stored
+        last. Raises MeetingOverError."""
         async with self._mute_changes.for_key(meeting_id):
-            if not await self._repository.set_mutes(meeting_id, voice=voice, chat=chat):
+            if not await self._repository.set_mute(meeting_id, what, muted):
                 raise MeetingOverError(meeting_id)
-            yield
+            await self._put_into_effect(meeting_id, what, muted)
 
-    async def muted_while_active(self) -> list[Meeting]:
-        """Meetings still on with their voice or chat muted: to mute again after a restart."""
-        return [m for m in await self._repository.active() if m.voice_muted or m.chat_muted]
+    async def restore_mutes(self) -> None:
+        """Mute again what was muted in meetings still on before a restart (security review F5);
+        listeners subscribe first."""
+        for meeting in await self._repository.active():
+            for what, muted in ((Mute.VOICE, meeting.voice_muted), (Mute.CHAT, meeting.chat_muted)):
+                if muted:
+                    await self._put_into_effect(meeting.id, what, True)
+
+    async def _put_into_effect(self, meeting_id: MeetingId, what: Mute, muted: bool) -> None:
+        self._lifetimes.mute(meeting_id, what, muted)
+        if what is Mute.VOICE:
+            for listener in self._voice_mutes:
+                await listener(meeting_id, muted)
 
     async def trashed(self, user: User) -> list[Meeting]:
         """The meetings `user` owns that are in the Trash; only an Owner restores a meeting."""

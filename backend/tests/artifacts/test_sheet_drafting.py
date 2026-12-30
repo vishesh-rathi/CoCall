@@ -18,12 +18,12 @@ from app.artifacts import (
     BlockKind,
     Column,
     ColumnType,
-    Drafter,
     Length,
     Revision,
     SheetDrafter,
     SheetLimits,
     Source,
+    SourceGatherer,
     Version,
     VersionStatus,
 )
@@ -97,7 +97,7 @@ def answering(*answers: dict[str, Any]) -> ScriptedModel:
 
 def drafter(model: ScriptedModel, sources: Sources, **limits: Any) -> SheetDrafter:
     return SheetDrafter(
-        model, Drafter(model, sources.transcripts, sources.materials), SheetLimits(**limits)
+        model, SourceGatherer(sources.transcripts, sources.materials), SheetLimits(**limits)
     )
 
 
@@ -580,3 +580,31 @@ async def test_formulas_in_a_circle_are_all_sent_back(session_factory: SessionFa
     assert "depend on each other in a circle" in model.requests[1].system
     assert draft.blocks[0].formulas[1] == ""
     assert draft.blocks[0].formulas[3] == "=[Seats]*[Price per seat]"
+
+
+async def test_currencies_mixed_behind_another_formula_still_stop_the_total(
+    session_factory: SessionFactory,
+) -> None:
+    sources = await stored_meeting(session_factory, "Enterprise is ₹40 lakh, Starter is $900.")
+    columns = (
+        Column("Price", ColumnType.CURRENCY, "Price"),
+        Column("Amount", ColumnType.CURRENCY, "Twice the price"),
+        Column("With tax", ColumnType.CURRENCY, "Amount with tax"),
+    )
+    answer = {
+        "title": "Prices",
+        "subtitle": "",
+        "rows_are": "One plan",
+        "columns": {
+            "c1": {"formula": "", "total": "none"},
+            "c2": {"formula": "=[Price]*2", "total": "none"},
+            "c3": {"formula": "=[Amount]*1.18", "total": "sum"},
+        },
+        "rows": [{"c1": "₹40 lakh", "c2": "", "c3": ""}, {"c1": "$900", "c2": "", "c3": ""}],
+        "notes": [],
+        "sources": ["T"],
+    }
+
+    draft = await drafter(answering(answer), sources).draft(artifact(sources, columns=columns))
+
+    assert draft.blocks[0].totals[2] == ""

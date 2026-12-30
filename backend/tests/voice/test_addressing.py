@@ -13,6 +13,7 @@ from app.voice.wake import PerhapsAddressed, perhaps_addressed
 from tests.answers.test_moderation import Judge
 from tests.voice.test_listening import (
     MEETING,
+    PER_SENDER,
     TIMING,
     Recorded,
     began,
@@ -178,3 +179,20 @@ async def test_without_a_judgement_only_what_is_written_as_a_question_is_answere
     limits = replace(AddressLimits(), wait_s=0.02)
     assert await AddressJudge(judge, limits).speaks_to_agent(sentence) is calls
     assert sentence not in caplog.text
+
+
+async def test_a_judged_question_over_the_limit_stays_refused_as_it_goes_on() -> None:
+    recorded, told = Recorded(), Told(True, True)
+    ears = await listener(recorded, told)
+    for n in range(PER_SENDER):
+        ears.hear(heard(f"CoCall, sawaal {n}?", 2 * n, 2 * n + 1))
+        ears.hear(paused(2 * n + 1))
+
+    ears.hear(heard("CoCall pricing kya", 10, 11))
+    ears.hear(paused(11))
+    await settle()
+    ears.hear(heard("bola tha", 11.8, 12.5, opens=False))
+    ears.hear(paused(12.5))
+    await settle()
+
+    assert len(recorded.invocations) == PER_SENDER

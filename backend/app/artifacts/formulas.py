@@ -8,7 +8,7 @@ so the file never carries a function that links out, runs code or recalculates o
 """
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from graphlib import CycleError, TopologicalSorter
 
@@ -16,18 +16,39 @@ from openpyxl.utils import get_column_letter
 
 MAX_FORMULA_CHARS = 400
 
-FUNCTIONS = frozenset(
-    {
-        "ABS", "AND", "AVERAGE", "AVERAGEIF", "AVERAGEIFS", "CEILING", "CONCATENATE", "COUNT",
-        "COUNTA", "COUNTBLANK", "COUNTIF", "COUNTIFS", "DATE", "DATEDIF", "DAY", "EDATE",
-        "EOMONTH", "EXP", "FLOOR", "FV", "IF", "IFERROR", "INT", "IRR", "ISBLANK", "ISNUMBER",
-        "LEFT", "LEN", "LN", "LOG10", "LOWER", "MAX", "MEDIAN", "MID", "MIN", "MOD", "MONTH",
-        "NETWORKDAYS", "NOT", "NPER", "NPV", "OR", "PMT", "POWER", "PRODUCT", "PROPER", "PV",
-        "RANK", "RATE", "RIGHT", "ROUND", "ROUNDDOWN", "ROUNDUP", "SQRT", "STDEV", "SUBSTITUTE",
-        "SUM", "SUMIF", "SUMIFS", "SUMPRODUCT", "TEXT", "TRIM", "UPPER", "VALUE", "WEEKDAY",
-        "WORKDAY", "YEAR", "YEARFRAC",
-    }
-)  # fmt: skip
+_ARITY = {
+    name: (least, most)
+    for least, most, names in (
+        (
+            1,
+            1,
+            "ABS COUNTBLANK DAY EXP INT ISBLANK ISNUMBER LEN LN LOG10 LOWER MONTH NOT "
+            "PROPER SQRT TRIM UPPER VALUE YEAR",
+        ),
+        (1, 2, "IRR LEFT RIGHT WEEKDAY"),
+        (
+            1,
+            255,
+            "AND AVERAGE CONCATENATE COUNT COUNTA MAX MEDIAN MIN OR PRODUCT STDEV SUM SUMPRODUCT",
+        ),
+        (
+            2,
+            2,
+            "CEILING COUNTIF EDATE EOMONTH FLOOR IFERROR MOD POWER ROUND ROUNDDOWN ROUNDUP TEXT",
+        ),
+        (2, 3, "AVERAGEIF IF NETWORKDAYS RANK SUMIF WORKDAY YEARFRAC"),
+        (2, 255, "COUNTIFS NPV"),
+        (3, 3, "DATE DATEDIF MID"),
+        (3, 4, "SUBSTITUTE"),
+        (3, 5, "FV NPER PMT PV"),
+        (3, 6, "RATE"),
+        (3, 255, "AVERAGEIFS SUMIFS"),
+    )
+    for name in names.split()
+}
+"""The fewest and most arguments Excel opens a file with."""
+
+FUNCTIONS = frozenset(_ARITY)
 """Functions Excel, Google Sheets, Numbers and LibreOffice all compute, none of them volatile
 (TODAY, RAND) or able to reach outside the sheet (INDIRECT, HYPERLINK, WEBSERVICE)."""
 
@@ -36,7 +57,7 @@ _TOKEN = re.compile(
     (?P<cell>\[[^\[\]{}]+\])
     |(?P<column>\{[^\[\]{}]+\})
     |(?P<string>"(?:[^"]|"")*")
-    |(?P<number>\d+(?:\.\d+)?(?:[eE][-+]?\d+)?)
+    |(?P<number>[0-9]+(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?)
     |(?P<function>[A-Za-z][A-Za-z0-9]*(?=\s*\())
     |(?P<boolean>(?i:TRUE|FALSE)\b)
     |(?P<operator><>|<=|>=|[-+*/^&=<>(),%])
@@ -46,24 +67,6 @@ _TOKEN = re.compile(
 )
 
 
-_LEAST_ARGUMENTS = {
-    **dict.fromkeys(
-        (
-            "AVERAGEIF", "CEILING", "COUNTIF", "COUNTIFS", "EDATE", "EOMONTH", "FLOOR",
-            "IF", "IFERROR", "MOD", "NETWORKDAYS", "NPV", "POWER", "RANK", "ROUND", "ROUNDDOWN",
-            "ROUNDUP", "SUMIF", "TEXT", "WORKDAY", "YEARFRAC",
-        ),
-        2,
-    ),
-    **dict.fromkeys(
-        (
-            "AVERAGEIFS", "DATE", "DATEDIF", "FV", "MID", "NPER", "PMT", "PV", "RATE",
-            "SUBSTITUTE", "SUMIFS",
-        ),
-        3,
-    ),
-}  # fmt: skip
-"""Functions Excel won't open with fewer arguments than these; every other takes one."""
 _INFIX = frozenset({"+", "-", "*", "/", "^", "&", "=", "<>", "<", ">", "<=", ">="})
 
 
@@ -113,43 +116,44 @@ def parse(written: str, names: Sequence[str], *, own: int) -> Formula:
     if len(text) > MAX_FORMULA_CHARS:
         raise FormulaError("The formula is too long.")
     index = {name.strip().casefold(): at for at, name in enumerate(names)}
-    tokens: list[tuple[str, str]] = []
-    parts: list[tuple[str, str | int]] = []
-    cells: set[int] = set()
-    columns: set[int] = set()
+    tokens = list(_tokens(text))
+    if not tokens:
+        raise FormulaError("The formula is empty.")
+    parts = tuple(_part(kind, token, index, own=own) for kind, token in tokens)
+    _Grammar(tokens).check()
+    return Formula(
+        text,
+        cells=frozenset(int(at) for kind, at in parts if kind == "cell"),
+        columns=frozenset(int(at) for kind, at in parts if kind == "column"),
+        may_be_blank=frozenset(index[name] for name in _may_be_blank(tokens)),
+        _parts=parts,
+    )
+
+
+def _tokens(text: str) -> Iterator[tuple[str, str]]:
+    """Each token after the "=" of `text`, as (kind, as written). Raises FormulaError."""
     position = 1
     while position < len(text):
         match = _TOKEN.match(text, position)
         if match is None:
             raise FormulaError(f"The formula has something not allowed: {text[position:][:20]!r}.")
         position = match.end()
-        kind = match.lastgroup or ""
-        token = match.group()
-        if kind == "space":
-            continue
-        tokens.append((kind, token))
-        if kind in {"cell", "column"}:
-            at = index.get(token[1:-1].strip().casefold())
-            if at is None:
-                raise FormulaError(f"The formula refers to a column that doesn't exist: {token}.")
-            if at == own:
-                raise FormulaError("A formula can't refer to its own column.")
-            (cells if kind == "cell" else columns).add(at)
-            parts.append((kind, at))
-            continue
-        if kind == "function":
-            name = token.upper()
-            if name not in FUNCTIONS:
-                raise FormulaError(f"The formula uses a function that isn't allowed: {name}.")
-            token = name
-        elif kind == "boolean":
-            token = token.upper()
-        parts.append(("text", token))
-    if not parts:
-        raise FormulaError("The formula is empty.")
-    _Grammar(tokens).check()
-    may_be_blank = frozenset(index[name] for name in _may_be_blank(tokens))
-    return Formula(text, frozenset(cells), frozenset(columns), may_be_blank, tuple(parts))
+        if match.lastgroup != "space":
+            yield match.lastgroup or "", match.group()
+
+
+def _part(kind: str, token: str, index: Mapping[str, int], *, own: int) -> tuple[str, str | int]:
+    """The token as `Formula.excel` writes it: a column by its index, a name in upper case."""
+    if kind in {"cell", "column"}:
+        at = index.get(token[1:-1].strip().casefold())
+        if at is None:
+            raise FormulaError(f"The formula refers to a column that doesn't exist: {token}.")
+        if at == own:
+            raise FormulaError("A formula can't refer to its own column.")
+        return kind, at
+    if kind == "function" and token.upper() not in FUNCTIONS:
+        raise FormulaError(f"The formula uses a function that isn't allowed: {token.upper()}.")
+    return "text", token.upper() if kind in {"function", "boolean"} else token
 
 
 _PASSES_OVER_BLANKS = frozenset(
@@ -238,8 +242,11 @@ class _Grammar:
             if self._next not in {",", ")"}:  # Excel takes one left out: IF([Seats]>5,,1)
                 self._expression()
         self._close()
-        if given < (least := _LEAST_ARGUMENTS.get(function, 1)):
+        least, most = _ARITY[function]
+        if given < least:
             raise FormulaError(f"{function} needs at least {least} arguments.")
+        if given > most:
+            raise FormulaError(f"{function} takes at most {most} arguments.")
 
     def _close(self) -> None:
         if not self._next:

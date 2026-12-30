@@ -44,7 +44,7 @@ _SIGNS = {
     0x46: "e", 0x47: "e", 0x48: "ai", 0x49: "o", 0x4A: "o", 0x4B: "o", 0x4C: "au", 0x57: "au",
 }  # fmt: skip
 _NASALS = frozenset({0x01, 0x02, 0x70})
-_VIRAMA, _NUKTA, _VISARGA, _DOUBLED = 0x4D, 0x3C, 0x03, 0x71
+_VIRAMA, _NUKTA, _VISARGA = 0x4D, 0x3C, 0x03
 _NUKTAS = {"j": "z", "ph": "f", "k": "q"}
 _CHILLU = {0x7A: "n", 0x7B: "n", 0x7C: "r", 0x7D: "l", 0x7E: "l", 0x7F: "k"}
 """Malayalam's consonants with no vowel, letters of their own."""
@@ -115,27 +115,10 @@ def spelled(word: str) -> str:
         word = word.replace(written, heard)
     units: list[_Unit] = []
     for char in word:
-        offset = _offset(char)
-        if offset is None:
-            units.append(_Unit(_DANDAS.get(char, char), other=True))
-        elif offset in _CONSONANTS and not (_block(char) == _BENGALI and offset == 0x35):
-            units.append(_Unit(_CONSONANTS[offset], carries=True))
-        elif _block(char) == _MALAYALAM and offset in _CHILLU:
-            units.append(_Unit(_CHILLU[offset]))
-        elif offset == _BENGALI_KHANDA_TA:
-            units.append(_Unit("t"))
-        elif offset in _VOWELS:
-            units.append(_Unit("", vowel=_VOWELS[offset]))
-        elif offset in _NASALS:
-            units.append(_Unit("n", nasal=True))
-        elif offset == _DOUBLED:
-            pass
-        elif offset == _VISARGA:
-            units.append(_Unit("h"))
-        elif 0x66 <= offset <= 0x6F:
-            units.append(_Unit(str(offset - 0x66), other=True))
+        if unit := _unit(char):
+            units.append(unit)
         elif units:
-            units[-1].sign(offset)
+            units[-1].sign(_offset(char))
     _drop_unsaid_vowels(units, _block(word))
     if _block(word) == _TAMIL:
         _voice_tamil(units)
@@ -166,7 +149,8 @@ class _Unit:
         self.other = other
         """No letter of an Indic script: punctuation, a digit, Latin."""
 
-    def sign(self, offset: int) -> None:
+    def sign(self, offset: int | None) -> None:
+        """A mark on this unit; any other, the doubling mark among them, changes nothing."""
         if offset == _VIRAMA:
             self.unwritten = False
         elif offset == _NUKTA:
@@ -177,6 +161,33 @@ class _Unit:
     @property
     def voiced(self) -> bool:
         return bool(self.vowel) or self.unwritten
+
+
+def _unit(char: str) -> _Unit | None:
+    """The consonant or vowel `char` is, or whatever else stands on its own; None for a mark
+    on the unit before it."""
+    offset = _offset(char)
+    if offset is None:
+        return _Unit(_DANDAS.get(char, char), other=True)
+    if offset in _CONSONANTS and not (_block(char) == _BENGALI and offset == 0x35):
+        return _Unit(_CONSONANTS[offset], carries=True)
+    if _block(char) == _MALAYALAM and offset in _CHILLU:
+        return _Unit(_CHILLU[offset])
+    return _vowel_or_mark(offset)
+
+
+def _vowel_or_mark(offset: int) -> _Unit | None:
+    if offset == _BENGALI_KHANDA_TA:
+        return _Unit("t")
+    if offset in _VOWELS:
+        return _Unit("", vowel=_VOWELS[offset])
+    if offset in _NASALS:
+        return _Unit("n", nasal=True)
+    if offset == _VISARGA:
+        return _Unit("h")
+    if 0x66 <= offset <= 0x6F:
+        return _Unit(str(offset - 0x66), other=True)
+    return None
 
 
 def _drop_unsaid_vowels(units: list[_Unit], block: int | None) -> None:

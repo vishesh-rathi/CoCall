@@ -112,6 +112,12 @@ def _stated(unit: _Unit, number: str, headings: _Headings) -> Iterator[Amount]:
         yield amount
 
 
+def states_percent(heading: str) -> bool:
+    """Whether a column or row headed so holds percentages: "Discount (%)"."""
+    unit = _unit_of(heading)
+    return unit is not None and unit.scale is None
+
+
 def _figure(cell: str) -> str | None:
     """The bare number that is all of `cell`; a year heads a column rather than fills it."""
     match = _BARE.fullmatch(cell)

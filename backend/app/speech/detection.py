@@ -41,6 +41,10 @@ _PRE_ROLL_FRAMES = 20
 """About 600 ms kept from before speech is confirmed, so the first word is never cut off."""
 _RUN_BREAK_FRAMES = 3
 """A run of voice survives a gap of up to two unvoiced frames, as between syllables."""
+_DELIVERY_GAP = _PRE_ROLL_FRAMES * _FRAME
+"""Audio missing this long (a mute, the network) breaks a run, and what came before it is no
+pre-roll for what comes after. As long as the pre-roll, so packets merely timed unevenly never
+cost anyone their first word."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -228,6 +232,7 @@ class SpeechDetector:
         self._vad = webrtcvad.Vad(_AGGRESSIVENESS)
         self._pending = bytearray()
         self._pending_at: datetime | None = None
+        self._heard_until: datetime | None = None
         self._recent: deque[_Frame] = deque(maxlen=_PRE_ROLL_FRAMES)
         self._speaking: _Speaking | None = None
         self._run: _Run | None = None
@@ -281,25 +286,27 @@ class SpeechDetector:
         return bool(self._vad.is_speech(pcm, SAMPLE_RATE_HZ))  # pyright: ignore[reportUnknownMemberType, reportUnknownArgumentType]
 
     def _on_frame(self, frame: _Frame) -> Iterator[SpeechEvent]:
+        yield from self._skip_gap(frame)
         if self.voice and self.timing.voiced_marks:
             yield from self._follow_run(frame)
         # Pauses are measured on the bridge's clock, so a gap in delivery counts as silence.
         if self._speaking is not None and self._speaking.paused_by(frame.at):
             yield from self._end(self._speaking)
         self._recent.append(frame)
-        speaking = self._speaking
-        if speaking is None:
-            if self._triggered():
-                yield self._start()
-            return
+        if self._speaking is not None:
+            yield from self._while_speaking(self._speaking, frame)
+        elif self._triggered():
+            yield self._start()
+
+    def _skip_gap(self, frame: _Frame) -> Iterator[SpeechEvent]:
+        heard_until, self._heard_until = self._heard_until, frame.end
+        if heard_until is not None and frame.at - heard_until >= _DELIVERY_GAP:
+            self._recent.clear()
+            yield from self._end_run()
+
+    def _while_speaking(self, speaking: _Speaking, frame: _Frame) -> Iterator[SpeechEvent]:
         if frame.voiced:
-            if speaking.cut_quiet_from is not None:
-                yield SpeechGap(frame.at - speaking.cut_quiet_from)
-                speaking.cut_quiet_from = None
-            speaking.voiced_until, speaking.pause_told = frame.end, False
-            if speaking.resumes:
-                speaking.resumes = False
-                yield SpeechResumed(frame.at)
+            yield from self._voice_again(speaking, frame)
         yield SpeechAudio(frame.pcm, frame.voiced)
         if speaking.paused_by(frame.end):
             yield from self._end(speaking)
@@ -310,6 +317,15 @@ class SpeechDetector:
             speaking.resumes |= voice_pause
         if self._question_paused(speaking, frame.end):
             yield self._told_pause(speaking)
+
+    def _voice_again(self, speaking: _Speaking, frame: _Frame) -> Iterator[SpeechEvent]:
+        if speaking.cut_quiet_from is not None:
+            yield SpeechGap(frame.at - speaking.cut_quiet_from)
+            speaking.cut_quiet_from = None
+        speaking.voiced_until, speaking.pause_told = frame.end, False
+        if speaking.resumes:
+            speaking.resumes = False
+            yield SpeechResumed(frame.at)
 
     def _follow_run(self, frame: _Frame) -> Iterator[SpeechEvent]:
         run = self._run

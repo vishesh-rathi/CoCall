@@ -988,11 +988,14 @@ def find(text: str) -> list[Found]:
     placed where it stands in `text`. Where two matches overlap, a credential wins, then the
     longer (a PEM block over a key inside it, an email over a UPI id).
 
-    What each line holds is remembered (`_Seen`), by the line and the words before it that
-    count as its context: the same Transcript goes out again with every question, one line
-    longer, and only its new lines are read."""
+    What each line holds is remembered (`_Seen`), by the line and the words either side that
+    are read with it: the same Transcript goes out again with every question, one line longer,
+    and only its new lines and the ones just before them are read."""
     lines = list(_lines(text))
-    keys = [_key(text[_lead(text, start) : start], text[start:end]) for start, end in lines]
+    keys = [
+        _key(text[_lead(text, start) : start], text[start:end], text[end : _tail(text, end)])
+        for start, end in lines
+    ]
     held = _SEEN.recall(keys)
     found: list[Found] = []
     n = 0
@@ -1017,22 +1020,23 @@ type _Line = tuple[tuple[Kind, int, int], ...]
 
 def _read(text: str, lines: list[tuple[int, int]]) -> list[_Line]:
     """What each of `lines`, consecutive lines of `text`, holds, read together in one pass with
-    the words before the first for context."""
+    the words either side. A match running over several lines gives each its own part."""
     since = _lead(text, lines[0][0])
-    read = normalised(text[since : lines[-1][1]])
+    read = normalised(text[since : _tail(text, lines[-1][1])])
     results = _analyzer().analyze(text=read.text, language=_LANGUAGE)
     found = _without_overlaps(
         Found(_ENTITY_KINDS[result.entity_type], *read.span(result.start, result.end))
         for result in results
     )
     starts = [start - since for start, _ in lines]
+    ends = [end - since for _, end in lines]
     held: list[list[tuple[Kind, int, int]]] = [[] for _ in lines]
     for each in found:
-        n = bisect.bisect_right(starts, each.start) - 1
-        if n < 0:
-            continue  # in the context before the first line, which isn't read for itself
-        start, end = lines[n]
-        held[n].append((each.kind, each.start - starts[n], min(each.end + since, end) - start))
+        for n in range(bisect.bisect_right(ends, each.start), len(lines)):
+            if starts[n] >= each.end:
+                break
+            part = max(each.start, starts[n]), min(each.end, ends[n])
+            held[n].append((each.kind, part[0] - starts[n], part[1] - starts[n]))
     return [tuple(line) for line in held]
 
 
@@ -1058,26 +1062,33 @@ def _line_end(text: str, at: int) -> int:
 
 _PEM_BEGIN = "-----BEGIN "
 _PEM_END = "-----END"
-_LEAD_WORDS = 5
-"""Words before a line read as its context: as many as Presidio's context enhancer reaches."""
-_LEAD_REACH = 200
+_REACH_WORDS = 12
+"""Words either side of a line read with it: enough for its context, and for a number or an
+address wrapped onto the next line."""
+_REACH_CHARS = 200
 
 
-_WORDS_BACK = re.compile(rf"(?:\s*\S*){{{_LEAD_WORDS}}}")
-"""`_LEAD_WORDS` words read backwards, each with the space after it; always matches, in one pass."""
+_WORDS = re.compile(rf"(?:\s*\S*){{{_REACH_WORDS}}}")
+"""`_REACH_WORDS` words, each with the space before it; always matches, in one pass."""
 
 
 def _lead(text: str, start: int) -> int:
-    """Where the `_LEAD_WORDS` words before `text[start]` start, within `_LEAD_REACH`: matched
-    on the reach reversed, so the regex engine walks back instead of Python."""
-    back = text[max(0, start - _LEAD_REACH) : start][::-1]
-    matched = _WORDS_BACK.match(back)
+    """Where the words read before `text[start]` start: matched on the reach reversed, so the
+    regex engine walks back instead of Python."""
+    back = text[max(0, start - _REACH_CHARS) : start][::-1]
+    matched = _WORDS.match(back)
     return start - (matched.end() if matched else 0)
 
 
-def _key(lead: str, line: str) -> bytes:
+def _tail(text: str, end: int) -> int:
+    """Where the words read after `text[:end]` end."""
+    matched = _WORDS.match(text, end, end + _REACH_CHARS)
+    return matched.end() if matched else end
+
+
+def _key(lead: str, line: str, tail: str) -> bytes:
     """A line's key in `_Seen`: a hash, never the text, which may be a credential."""
-    return hashlib.blake2b(f"{lead}\0{line}".encode(), digest_size=16).digest()
+    return hashlib.blake2b(f"{lead}\0{line}\0{tail}".encode(), digest_size=16).digest()
 
 
 class _Seen:

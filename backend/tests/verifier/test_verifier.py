@@ -9,7 +9,7 @@ import pytest
 
 from app.core.db import SessionFactory
 from app.core.meeting_lookups import PrivateNames, WebShare
-from app.core.web import SearchResult
+from app.core.web import Page, SearchResult
 from app.llm import ModelError
 from app.materials import (
     DocumentState,
@@ -810,3 +810,116 @@ async def test_a_web_check_that_keeps_failing_is_tried_ever_less_often(
         await setup.verifier.sweep_once()
 
     assert len(setup.web.queries) == 2  # the check, and one retry until its wait is over
+
+
+async def test_a_web_finding_is_still_kept_once_the_cited_material_is_in_the_trash(
+    session_factory: SessionFactory,
+) -> None:
+    setup = Setup(
+        session_factory,
+        fast(("Enterprise costs 30 lakh.", True)),
+        web_gate=FixedDecisions(choices=PUBLIC),
+    )
+    meeting = await create_meeting(session_factory)
+    material = await setup.pricing(meeting.id)
+    setup.web.down = True
+    await setup.verifier.check(await setup.said(meeting.id, "Enterprise is 30 lakh."))
+    await setup.materials.delete(meeting.id, material.id, by="a@x")
+    setup.web.down = False
+
+    await setup.verifier.sweep_once()
+    asked = len(setup.web.queries)
+    await setup.verifier.sweep_once()
+
+    [stored] = await setup.verdicts.of_meeting(meeting.id, *Outcome)
+    assert stored.finding(Source.WEB) is not None
+    assert len(setup.web.queries) == asked
+
+
+async def test_a_retry_whose_write_is_refused_waits_before_the_next_one(
+    session_factory: SessionFactory,
+) -> None:
+    down = True
+
+    def judge(request: Request) -> dict[str, Any]:
+        if down and request.schema.__name__ == "_Judgement":
+            raise ModelError("overloaded")
+        return frontier(request)
+
+    class TrashingWeb(FakeWeb):
+        """The cited Material goes to the Trash while its Claim is judged again."""
+
+        async def fetch(self, urls: Sequence[str]) -> list[Page]:
+            if not down and not await setup.materials.trashed(meeting.id):
+                await setup.materials.delete(meeting.id, material.id, by="a@x")
+            return await super().fetch(urls)
+
+    setup = Setup(
+        session_factory,
+        fast(("Enterprise costs 30 lakh.", True)),
+        web_gate=FixedDecisions(choices=PUBLIC),
+        judge=judge,
+        web=TrashingWeb([RBI], [RBI_PAGE]),
+    )
+    meeting = await create_meeting(session_factory)
+    material = await setup.pricing(meeting.id)
+    await setup.verifier.check(await setup.said(meeting.id, "Enterprise is 30 lakh."))
+    down = False
+
+    await setup.verifier.sweep_once()
+    asked = len(setup.web.queries)
+    await setup.verifier.sweep_once()
+
+    assert len(setup.web.queries) == asked
+
+
+async def test_the_post_call_pass_judges_nothing_of_a_deleted_meeting(
+    session_factory: SessionFactory,
+) -> None:
+    setup = Setup(session_factory, fast(("They're a great team.", False)))
+    meeting = await create_meeting(session_factory)
+    await setup.pricing(meeting.id)
+    await setup.verifier.check(await setup.said(meeting.id, "They're a great team."))
+    await setup.meetings.mark_deleted(meeting.id, by="a@x")
+    setup.phase = MeetingPhase.GONE
+
+    await setup.verifier.judge_remaining(meeting.id)
+
+    assert setup.judge.requests == []
+
+
+async def test_the_post_call_pass_judges_several_claims_at_once_each_taking_one_web_share(
+    session_factory: SessionFactory,
+) -> None:
+    class BothAtOnce(FakeWeb):
+        """Answers no search until two are under way."""
+
+        def __init__(self) -> None:
+            super().__init__([RBI], [RBI_PAGE])
+            self.both = asyncio.Barrier(2)
+
+        async def search(self, query: str, *, exclude_domains: Sequence[str]) -> list[SearchResult]:
+            await self.both.wait()
+            return await super().search(query, exclude_domains=exclude_domains)
+
+    taken: list[MeetingId] = []
+
+    def share(meeting_id: MeetingId) -> bool:
+        taken.append(meeting_id)
+        return True
+
+    setup = Setup(
+        session_factory,
+        fast(("The repo rate is high.", False), ("The repo rate is falling.", False)),
+        web_gate=FixedDecisions(choices=PUBLIC),
+        web=BothAtOnce(),
+        web_share=share,
+    )
+    meeting = await create_meeting(session_factory)
+    await setup.verifier.check(await setup.said(meeting.id, "Repo is high and falling."))
+
+    with anyio.fail_after(10):
+        await setup.verifier.judge_remaining(meeting.id)
+
+    assert len(setup.web.queries) == 2
+    assert taken == [meeting.id, meeting.id]

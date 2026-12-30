@@ -432,26 +432,6 @@ async def test_a_purge_withdraws_documents_that_reached_the_knowledge_base_after
     assert kb.indexed == {} and kb.parts == {}
 
 
-async def test_an_upload_whose_meeting_is_purged_meanwhile_leaves_no_files_behind(
-    session_factory: SessionFactory,
-) -> None:
-    """The purge erased what it could see; what this upload sends after that would be left in
-    S3 and the Knowledge Base with no row to find it by."""
-    meeting = await create_meeting(session_factory)
-    kb = FakeKnowledgeBase()
-    service = materials(session_factory, knowledge_base=kb)
-
-    async def purged() -> None:
-        await MeetingRepository(session_factory).delete(meeting.id)
-
-    kb.during_ingest = purged
-
-    with pytest.raises(MeetingGoneError):
-        await upload(service, meeting.id, "late.txt", b"Price 40 lakh")
-
-    assert kb.originals == {} and kb.parts == {} and kb.indexed == {}
-
-
 async def test_delete_permanently_purges_at_once(session_factory: SessionFactory) -> None:
     meeting = await create_meeting(session_factory)
     kb = FakeKnowledgeBase()
@@ -985,3 +965,30 @@ async def test_one_meetings_uploads_leave_turns_for_anothers(
         group.cancel_scope.cancel()
 
     assert entered == [busy, busy, other]
+
+
+async def test_switching_sharing_on_a_file_that_failed_to_store_saves_it_and_sends_nothing(
+    session_factory: SessionFactory,
+) -> None:
+    meeting = await create_meeting(session_factory)
+    kb = FakeKnowledgeBase(failing=True)
+    service = materials(session_factory, knowledge_base=kb)
+    material = await upload(service, meeting.id, "faq.txt", b"Support 24x7")
+    kb.failing = False
+
+    switched = await service.set_sharing(meeting.id, material.id, Sharing.SHAREABLE)
+
+    assert switched.sharing is Sharing.SHAREABLE
+    assert (switched.state, switched.failure) == (IndexState.FAILED, COULDNT_STORE)
+    assert kb.ingests == 0
+
+
+async def test_more_keyterms_than_asked_for_are_cut_rather_than_all_lost(
+    session_factory: SessionFactory,
+) -> None:
+    meeting = await create_meeting(session_factory)
+    fast_model = picks_given([f"Term{n}" for n in range(51)])
+
+    material = await upload(materials(session_factory, fast_model), meeting.id, "a.txt", b"x y z")
+
+    assert len(material.keyterms) == 50

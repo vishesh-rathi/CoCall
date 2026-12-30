@@ -2,7 +2,8 @@
 
 import pytest
 
-from app.export.numbers import days_in, keeps_numbers, same_numbers
+from app.core.dates import days_in
+from app.export.numbers import keeps_numbers, same_numbers
 
 
 @pytest.mark.parametrize(

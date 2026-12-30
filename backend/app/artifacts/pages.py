@@ -23,6 +23,7 @@ def estimated_pages(
     *,
     warning: bool = False,
     source_lines: int = 0,
+    heading_note: bool = False,
 ) -> float:
     """Pages the document fills: the title block, `blocks` with a note under each one that has
     Unsupported Figures, the Sources section's `source_lines`, and the closing AI note."""
@@ -32,6 +33,8 @@ def estimated_pages(
     lines += 1.5  # The rule under the title block and the space after it.
     if warning:
         lines += 1.3
+    if heading_note:
+        lines += 1.2
     for block in blocks:
         lines += _block_lines(block)
         if block.unsupported:

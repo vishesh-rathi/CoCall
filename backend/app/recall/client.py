@@ -9,12 +9,18 @@ from types import TracebackType
 from typing import Any, Self
 
 import httpx
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from app.bridge import BotPhase, BotStatus, BotTrouble
 from app.core.config import Settings
+from app.core.logs import shape_of
 from app.recall.chat import CHAT_EVENT
-from app.recall.errors import RecallApiError, RecallRefusedError, RecallUnavailableError
+from app.recall.errors import (
+    RecallApiError,
+    RecallPayloadError,
+    RecallRefusedError,
+    RecallUnavailableError,
+)
 from app.recall.transcript import RecallTranscription
 from app.transcript.model import MeetingId
 
@@ -192,7 +198,7 @@ class RecallClient:
         return next(
             (
                 bot.id
-                for bot in _FoundBots.model_validate_json(response.content).results
+                for bot in _read(_FoundBots, response).results
                 if (bot.metadata or {}).get(_MEETING_KEY) == str(meeting_id)
             ),
             None,
@@ -227,7 +233,7 @@ class RecallClient:
 
     async def _bot_request(self, method: str, path: str, json: Any = None) -> _Bot:
         response = await self._request(method, path, json=json)
-        return _Bot.model_validate_json(response.content)
+        return _read(_Bot, response)
 
     async def _request(
         self, method: str, path: str, json: Any = None, params: dict[str, str] | None = None
@@ -239,6 +245,13 @@ class RecallClient:
         if response.is_error:
             raise RecallApiError(response.status_code, response.text)
         return response
+
+
+def _read[Model: BaseModel](model: type[Model], response: httpx.Response) -> Model:
+    try:
+        return model.model_validate_json(response.content)
+    except ValidationError as error:
+        raise RecallPayloadError(f"Unrecognised Recall response: {shape_of(error)}") from None
 
 
 def phase_of(status_code: str) -> BotPhase:

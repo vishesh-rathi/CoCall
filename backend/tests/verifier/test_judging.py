@@ -243,3 +243,20 @@ async def test_a_widened_quote_backs_no_figure_the_judge_didnt_quote() -> None:
     finding = await judge(model, "Pro is 60.", "Ravi", [passage], same_subject=SameSubject())
 
     assert finding.outcome is Outcome.UNVERIFIABLE
+
+
+@pytest.mark.parametrize(
+    ("quote", "page"),
+    [
+        ("5,00,000 per user", "Price is 15,00,000 per user."),
+        ("Price is 5,00", "Price is 5,000 a seat."),
+        ("Rate is 6.2", "Rate is 6.25 per cent."),
+        ("25 per cent", "Rate is 6.25 per cent."),
+    ],
+)
+def test_a_quote_cut_in_the_middle_of_a_number_is_not_found(quote: str, page: str) -> None:
+    assert not quote_found(quote, page, min_chars=8)
+
+
+def test_a_quote_ending_at_a_number_before_punctuation_is_found() -> None:
+    assert quote_found("Price is 5,000", "Price is 5,000. Billed yearly.", min_chars=8)

@@ -543,3 +543,15 @@ async def test_an_utterance_keeps_its_answered_pieces_when_the_audio_ends_before
     await pipeline(sarvam).transcribe(MEETING, stream(audio), sink)
 
     assert [u.text for u in sink.utterances] == ["Pehle nau second"]
+
+
+async def test_giving_up_on_a_stream_does_not_wait_out_one_more_backoff(sarvam: FakeSarvam) -> None:
+    slow = replace(FAST, max_open_attempts=1, retry_backoff_s=10.0)
+    sarvam.reject_next(1)
+
+    async def ignore(_final: Final) -> None:
+        pass
+
+    with anyio.fail_after(2):
+        with pytest.raises(SarvamUnavailableError):
+            await SarvamPool(sarvam.url, API_KEY, 1, slow).open(ignore)

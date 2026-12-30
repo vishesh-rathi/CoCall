@@ -5,6 +5,7 @@ and participants' signals as the listener hands them on."""
 import asyncio
 import json
 import logging
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import replace
 from datetime import timedelta
 
@@ -20,8 +21,8 @@ from app.speech.model import (
     VoiceSignal,
 )
 from app.transcript.model import Participant, Utterance
-from app.voice import Listening, answering
-from app.voice.answering import ANSWERED_IN_CHAT_WHEN_CUT_OFF, CUT_OFF
+from app.voice import Listening, answer, playback
+from app.voice.answer import ANSWERED_IN_CHAT_WHEN_CUT_OFF, CUT_OFF
 from app.voice.interruptions import InterruptionTiming
 from app.voice.page import PageReport
 from tests.fakes import synthesis
@@ -235,7 +236,7 @@ async def test_speech_before_the_agent_makes_a_sound_is_the_floors_business_not_
 async def test_interruptions_are_logged_with_timings_never_words(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    caplog.set_level(logging.INFO, logger="app.voice.answering")
+    caplog.set_level(logging.INFO, logger="app.voice.answer")
     page = HeldPage()
     async with rig(Answering(*ANSWER), page=page) as r:
         asking = asyncio.create_task(r.ask())
@@ -270,7 +271,7 @@ async def test_speech_over_an_answer_already_heard_in_full_doesnt_lose_its_recor
 async def test_a_sentence_resumed_near_its_end_is_waited_for_from_its_start(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(answering, "_HEARD_GRACE_S", 0.1)
+    monkeypatch.setattr(playback, "_HEARD_GRACE_S", 0.1)
     monkeypatch.setattr(synthesis, "SAMPLES_PER_CHAR", 400)  # 25 characters: 0.6 s
 
     class NearlyDone(HeldPage):
@@ -499,3 +500,58 @@ async def test_a_cut_off_answer_that_may_no_longer_be_shared_isnt_posted() -> No
         await asking
 
     assert r.chat.messages == []
+
+
+async def test_bulbul_failing_leaves_an_answer_cut_off_then_still_written_to_its_end() -> None:
+    page = HeldPage()
+    scripted = Answering("One. ", "Two. ", "Three.", between_s=0.2)
+    async with rig(scripted, page=page, bulbul=synthesis.FakeBulbul(fail_on_segment=2)) as r:
+        asking = asyncio.create_task(r.ask())
+        await until(lambda: page.order)
+        await asyncio.sleep(0.25)  # Bulbul has failed; the model is still writing
+        for signal in pause_over(*said("CoCall, what about support?")):
+            r.voice.hear(signal)
+        page.playing = True
+        await r.ask("what about support?", who=RAVI)
+        await asking
+
+    assert f"To Asha: One. Two. Three. {ANSWERED_IN_CHAT_WHEN_CUT_OFF}" in r.chat.messages
+
+
+class FirstAnswerHeld(Answering):
+    """The first answer asked for is written only as far as its first sentence until `let`."""
+
+    def __init__(self) -> None:
+        super().__init__(*ANSWER)
+        self.let = asyncio.Event()
+
+    async def _stream(
+        self, on_searching: Callable[[], Awaitable[None]] | None
+    ) -> AsyncIterator[str]:
+        held = len(self.asked) == 1
+        for n, delta in enumerate(self.deltas):
+            if n and held:
+                await self.let.wait()
+            yield delta
+
+
+async def test_one_question_cutting_off_two_answers_survives_one_expiring_meanwhile(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(answer, "_CUT_OFF_WITHIN_S", 0.4)
+    page, scripted = HeldPage(), FirstAnswerHeld()
+    async with rig(scripted, page=page) as r:
+        for spoken_over in (1, 2):
+            asking = asyncio.create_task(r.ask())
+            await until(lambda n=spoken_over: len(scripted.asked) == n)
+            await until(lambda: r.page.states[-1] == "speaking")
+            await asyncio.sleep(0.05)
+            for signal in pause_over(*said("One more thing.")):
+                r.voice.hear(signal)
+            await asking
+        page.playing = True
+        cutting_in = asyncio.create_task(r.ask("what about support?", who=RAVI))
+        await asyncio.sleep(0.5)
+        await r.ask("and payment?", who=Participant("3", "Neha"))
+        scripted.let.set()
+        await cutting_in

@@ -26,22 +26,20 @@ from app.artifacts.blocks import (
     Slide,
     SlideColumn,
     SlideLayout,
-    printable,
 )
 from app.artifacts.drafting import (
+    Checker,
     Draft,
-    Drafter,
     cited_sources,
     even_rows,
+    one_line,
     plain,
-    prompt_for,
     tidy,
     unmarked,
-    unsourced_contacts,
     version_json,
     written_sources,
 )
-from app.artifacts.figures import KnownFigures, figure_of, unsupported, unsupported_figure
+from app.artifacts.figures import figure_of, unsupported_figure
 from app.artifacts.model import (
     Artifact,
     ArtifactRequest,
@@ -50,6 +48,7 @@ from app.artifacts.model import (
     Revision,
     Source,
 )
+from app.artifacts.sources import SourceGatherer, prompt_for
 from app.llm import Model, untrusted
 
 NOTHING_FOR_A_DECK = (
@@ -284,10 +283,10 @@ hold is to be confirmed. The slide limit above still holds whatever the change a
 
 class DeckDrafter:
     def __init__(
-        self, model: Model, drafter: Drafter, limits: DeckLimits = DEFAULT_DECK_LIMITS
+        self, model: Model, gatherer: SourceGatherer, limits: DeckLimits = DEFAULT_DECK_LIMITS
     ) -> None:
         self._model = model
-        self._drafter = drafter
+        self._gatherer = gatherer
         self._limits = limits
 
     async def draft(
@@ -297,7 +296,7 @@ class DeckDrafter:
         ArtifactWriteRefusedError with nothing to write from, an Outline asking for too many
         slides or a deck past its ceiling; ModelError if the model fails or runs past the limit;
         and KnowledgeBaseError if the Materials can't be searched."""
-        writing = await self._drafter.gather(artifact, revision, _deck_json, meeting=meeting)
+        writing = await self._gatherer.gather(artifact, revision, _deck_json, meeting=meeting)
         request = artifact.request
         ceiling = self._limits.ceiling(request)
         outline = request.outline
@@ -311,13 +310,11 @@ class DeckDrafter:
         )
         if outline and answer.outline_slides > ceiling:
             raise ArtifactWriteRefusedError(outline_too_long(answer.outline_slides, ceiling))
-        known = await anyio.to_thread.run_sync(writing.known)
-        sourced = writing.sourced()
+        checker = await anyio.to_thread.run_sync(writing.checker)
         checked = (
             _checked(
                 model_slide,
-                known,
-                sourced,
+                checker,
                 passage_count=len(writing.passages),
                 transcript=Source.TRANSCRIPT in request.sources,
                 outlined=outline is not None,
@@ -329,7 +326,7 @@ class DeckDrafter:
             raise ArtifactWriteRefusedError(NOTHING_FOR_A_DECK)
         if len(blocks) > ceiling:
             raise ArtifactWriteRefusedError(too_many_slides(ceiling))
-        return writing.draft(answer.title, answer.subtitle, blocks)
+        return writing.draft(answer.title, answer.subtitle, blocks, checker)
 
 
 def _role(request: ArtifactRequest, ceiling: int) -> str:
@@ -357,8 +354,7 @@ def _deck_json(title: str, subtitle: str, blocks: Sequence[Block]) -> str:
 
 def _checked(
     answer: _ModelSlide,
-    known: KnownFigures,
-    sourced: str,
+    checker: Checker,
     *,
     passage_count: int,
     transcript: bool,
@@ -375,13 +371,13 @@ def _checked(
         text=slide.title,
         slide=slide,
         sources=sources if slide.covered else (),
-        unsupported=tuple(dict.fromkeys(_flags(slide, known, sourced))),
+        unsupported=tuple(dict.fromkeys(_flags(slide, checker))),
     )
 
 
 def _slide(answer: _ModelSlide, *, outlined: bool) -> Slide | None:
     title = plain(answer.title)
-    notes = _flat(answer.notes)
+    notes = one_line(answer.notes)
     if not answer.covered:
         # Only an Outline asks for a slide the sources can't fill; otherwise it's filler.
         if not (outlined and title):
@@ -390,7 +386,7 @@ def _slide(answer: _ModelSlide, *, outlined: bool) -> Slide | None:
     slide = Slide(
         layout=SlideLayout(answer.layout),
         title=title,
-        lead=tidy(_flat(answer.lead)),
+        lead=tidy(one_line(answer.lead)),
         points=_points(answer.points),
         columns=tuple(
             column
@@ -401,13 +397,13 @@ def _slide(answer: _ModelSlide, *, outlined: bool) -> Slide | None:
             if column.heading or column.points
         ),
         figures=tuple(
-            KeyFigure(value=_flat(f.value).replace(BOLD, ""), label=plain(f.label))
+            KeyFigure(value=one_line(f.value).replace(BOLD, ""), label=plain(f.label))
             for f in answer.figures
-            if _flat(f.value)
+            if one_line(f.value)
         ),
-        rows=even_rows([[tidy(_flat(cell)) for cell in row] for row in answer.rows]),
+        rows=even_rows([[tidy(one_line(cell)) for cell in row] for row in answer.rows]),
         chart=None if answer.chart == "none" else ChartKind(answer.chart),
-        quote=_flat(answer.quote).replace(BOLD, "").strip(_QUOTE_MARKS),
+        quote=one_line(answer.quote).replace(BOLD, "").strip(_QUOTE_MARKS),
         speaker=plain(answer.speaker),
         notes=notes,
     )
@@ -419,10 +415,7 @@ def _fitted(slide: Slide) -> Slide:
     """`slide` in a layout its content suits, the fields its layout doesn't use emptied."""
     match slide.layout:
         case SlideLayout.CHART if chartable(slide.rows, slide.chart):
-            chart = slide.chart
-            if chart is ChartKind.DOUGHNUT and not _parts_of_a_whole(slide.rows):
-                chart = ChartKind.COLUMN
-            return _only(slide, "rows", "lead", chart=chart)
+            return _only(slide, "rows", "lead", chart=_chart_kind(slide.rows, slide.chart))
         case SlideLayout.CHART | SlideLayout.TABLE if len(slide.rows) > 1:
             return _only(slide, "rows", "lead", layout=SlideLayout.TABLE)
         case SlideLayout.TWO_COLUMNS if len(slide.columns) > 1:
@@ -469,8 +462,8 @@ def _as_points(slide: Slide) -> tuple[str, ...]:
     ]
     figures = [f"**{f.value}** {f.label}".strip() for f in slide.figures]
     rows = ["; ".join(cell for cell in row if cell) for row in slide.rows]
-    quote = [f"“{slide.quote}” ({slide.speaker})" if slide.speaker else slide.quote]
-    return tuple(p for p in (*columns, *figures, *rows, *(q for q in quote if q)) if p)
+    quote = f"“{slide.quote}” ({slide.speaker})" if slide.speaker else slide.quote
+    return tuple(p for p in (*columns, *figures, *rows, quote if slide.quote else "") if p)
 
 
 def chartable(rows: Sequence[Sequence[str]], chart: ChartKind | None) -> bool:
@@ -480,6 +473,13 @@ def chartable(rows: Sequence[Sequence[str]], chart: ChartKind | None) -> bool:
         return False
     values = [cell for row in rows[1:] for cell in row[1:]]
     return any(values) and all(not cell or figure_of(cell) is not None for cell in values)
+
+
+def _chart_kind(rows: Sequence[Sequence[str]], chosen: ChartKind | None) -> ChartKind | None:
+    """`chosen`, unless a doughnut of what isn't one whole's parts: then columns."""
+    if chosen is ChartKind.DOUGHNUT and not _parts_of_a_whole(rows):
+        return ChartKind.COLUMN
+    return chosen
 
 
 def _parts_of_a_whole(rows: Sequence[Sequence[str]]) -> bool:
@@ -496,7 +496,7 @@ def _shows(slide: Slide) -> bool:
     return any(shown) or bool(slide.quote)
 
 
-def _flags(slide: Slide, known: KnownFigures, sourced: str) -> list[str]:
+def _flags(slide: Slide, checker: Checker) -> list[str]:
     """Figures, links, email addresses and phone numbers on the slide that no source states. A
     key figure's value and a chart's values are figures however they are written."""
     values = [(figure.value, "") for figure in slide.figures]
@@ -510,22 +510,18 @@ def _flags(slide: Slide, known: KnownFigures, sourced: str) -> list[str]:
     checked = {value for value, _ in values}
     texts = [text for text in slide.texts() if text and text not in checked]
     flagged = [
-        value for value, heading in values if unsupported_figure(value, known, heading=heading)
+        value
+        for value, heading in values
+        if unsupported_figure(value, checker.known, heading=heading)
     ]
     for text in texts:
-        flagged += unsupported(text, known)
-        flagged += unsourced_contacts(text, sourced)
+        flagged += checker.flags(text)
     return flagged
 
 
 def _points(points: Sequence[str]) -> tuple[str, ...]:
-    return tuple(p for p in (tidy(unmarked(_flat(point))) for point in points) if p)
+    return tuple(p for p in (tidy(unmarked(one_line(point))) for point in points) if p)
 
 
 _QUOTE_MARKS = "\"'\u201c\u201d\u2018\u2019 "
 """Marks around a quote the model wrote: the layout sets its own."""
-
-
-def _flat(text: str) -> str:
-    """One line: a slide's text never breaks where the model put a newline."""
-    return " ".join(printable(text).split())

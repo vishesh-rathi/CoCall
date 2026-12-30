@@ -172,6 +172,7 @@ class Artifacts:
             artifact = await self._repository.get(meeting_id, artifact_id)
             if artifact is None:
                 raise ArtifactNotFoundError(artifact_id)
+            artifact = await self._settled(artifact)
             if meeting_id in self._busy or artifact.in_progress:
                 raise ArtifactInProgressError(meeting_id)
             if len(artifact.versions) >= MAX_VERSIONS:
@@ -199,6 +200,15 @@ class Artifacts:
         except BaseException:
             self._busy.discard(meeting_id)
             raise
+
+    async def _settled(self, artifact: Artifact) -> Artifact:
+        """`artifact`, a Version still in progress that nothing here is writing marked Failed: its
+        outcome couldn't be recorded, as while the database was down."""
+        if not artifact.in_progress or artifact.meeting_id in self._busy:
+            return artifact
+        await self._repository.failed(artifact.id, artifact.latest.number, INTERRUPTED)
+        found = await self._repository.get(artifact.meeting_id, artifact.id, include_deleted=True)
+        return found or artifact
 
     async def _start(self, artifact: Artifact) -> Artifact:
         try:
@@ -231,6 +241,7 @@ class Artifacts:
             )
             if artifact is None:
                 raise ArtifactNotFoundError(artifact_id)
+            artifact = await self._settled(artifact)
             if artifact.in_progress:
                 raise ArtifactInProgressError(meeting_id)
             if permanently:

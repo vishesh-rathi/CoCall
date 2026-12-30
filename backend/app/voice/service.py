@@ -12,6 +12,7 @@ from functools import partial
 
 import anyio.abc
 
+from app.core.background import in_background
 from app.core.lifetimes import MeetingLifetimes
 from app.core.meeting_lookups import MeetingFlag
 from app.core.rate_limit import RateLimiter
@@ -66,7 +67,7 @@ class Voice:
         whether a name with no pause after it calls the Agent (without it, none does); `record`
         stores the Agent's answers as heard (`ingest.Recorder.accept`). What each meeting keeps
         (floor, tile, voice mute, warm voices) goes once `lifetimes` says it is over."""
-        self._get_ready = partial(background.start_soon, answers.get_ready)
+        self._get_ready = partial(in_background, background, answers.get_ready)
         self._states = Live[VoiceState]()
         self._pages = VoicePages(
             on_report=self._page_reported, on_state=self._states.publish, lifetimes=lifetimes
@@ -86,11 +87,11 @@ class Voice:
         )
         self._listening = VoiceListening(
             voice_on=voice_on,
-            on_invocation=partial(background.start_soon, self._answers.handle),
-            on_listening=partial(background.start_soon, self._answers.show_listening),
+            on_invocation=partial(in_background, background, self._answers.handle),
+            on_listening=partial(in_background, background, self._answers.show_listening),
             overheard=self._answers.hear,
             on_taken_back=self._answers.withdraw,
-            on_too_many=partial(background.start_soon, self._answers.say_too_many),
+            on_too_many=partial(in_background, background, self._answers.say_too_many),
             per_sender=per_sender,
             speaks_to_agent=speaks_to_agent,
             timing=listening_timing,

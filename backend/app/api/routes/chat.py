@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 from app.api.deps import ServicesDep, VisibleMeeting
 from app.api.errors import MEETING_OVER
+from app.core.lifetimes import Mute
 from app.meetings import MeetingOverError
 
 log = logging.getLogger(__name__)
@@ -31,10 +32,9 @@ async def mute_chat_answers(
     """Mute (or unmute) the Agent's answers in meeting chat: muted, it ignores `@CoCall` until
     unmuted. It still transcribes, and its voice, if on, still answers aloud."""
     try:
-        async with services.meetings.changing_mutes(meeting.id, chat=body.muted):
-            services.invocations.mute(meeting.id, body.muted)
-            services.panel_changes.publish(meeting.id, "chat_changed")
+        await services.meetings.mute(meeting.id, Mute.CHAT, body.muted)
     except MeetingOverError as error:
         raise HTTPException(status.HTTP_409_CONFLICT, MEETING_OVER) from error
+    services.panel_changes.publish(meeting.id, "chat_changed")
     log.info("Chat answers of meeting %s %s", meeting.id, "muted" if body.muted else "unmuted")
     return ChatAnswers(muted=services.invocations.is_muted(meeting.id))

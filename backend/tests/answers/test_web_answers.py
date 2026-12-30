@@ -11,7 +11,7 @@ from app.answers.prompts import SEARCH_MARK
 from app.answers.web import WebLookup
 from app.core.db import SessionFactory
 from app.core.lifetimes import MeetingLifetimes
-from app.core.web import Page
+from app.core.web import Page, SearchResult
 from app.materials import Audience
 from app.privacy import private_safe_query, proper_nouns
 from app.transcript.model import MeetingId
@@ -399,3 +399,24 @@ def test_a_query_may_name_the_year_and_the_public_authority_the_call_also_named(
         ],
     )
     assert (kept is not None) is safe
+
+
+async def test_a_spoken_answer_reads_a_web_pages_yearless_date_as_chat_does(
+    session_factory: SessionFactory,
+) -> None:
+    sources = await stored_meeting(session_factory, "Rates matter.", with_materials=False)
+    dated = SearchResult(
+        "Policy", "The new rate applies from 5 December.", RBI.url, "rbi.org.in", None
+    )
+    voice = TwoStreams(
+        [f"{SEARCH_MARK} RBI repo rate]]"],
+        ["The RBI has confirmed it applies from 5 December 2026."],
+    )
+
+    reply = await voice_answers(sources, voice, FakeWeb([dated])).spoken(
+        sources.meeting_id, "When?", asked_by="Ben", language="en-IN", max_chars=400
+    )
+
+    assert "".join([d async for d in reply.text]) == (
+        "The RBI has confirmed it applies from 5 December 2026."
+    )

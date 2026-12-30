@@ -20,7 +20,6 @@ import anyio
 
 from app.core import tracing
 from app.core.audit import retained_since
-from app.core.db import MeetingGoneError
 from app.core.locks import meeting_files
 from app.core.rate_limit import RateLimiter
 from app.llm import InjectionScreen, Model, ModelError
@@ -176,7 +175,6 @@ class MeetingMaterials:
             finally:
                 self._storing.discard(material_id)
             if stored:
-                await self._unless_purged_meanwhile(meeting_id, material)
                 return material
             return await self._repository.failed(material, COULDNT_STORE)
 
@@ -194,17 +192,6 @@ class MeetingMaterials:
             log.exception("Couldn't send Material %s to the Knowledge Base", material.id)
             return False
         return True
-
-    async def _unless_purged_meanwhile(self, meeting_id: MeetingId, material: Material) -> None:
-        """If the meeting was purged while its files were being sent, the purge couldn't see
-        them: erase them now, or they stay in S3 and the Knowledge Base with no row to find them
-        by, and raise MeetingGoneError."""
-        try:
-            await self._repository.get(meeting_id, material.id, include_deleted=True)
-        except MaterialNotFoundError:
-            await self._knowledge_base.withdraw(material.document_ids)
-            await self._knowledge_base.erase(material.id)
-            raise MeetingGoneError(meeting_id) from None
 
     async def _keyterms(self, meeting_id: MeetingId, filename: str, text: str) -> tuple[str, ...]:
         """Never blocks the upload: without keyterms, speech-to-text is only less precise."""
@@ -236,14 +223,16 @@ class MeetingMaterials:
 
         The same sharing again changes nothing, unless sending it to the Knowledge Base failed
         last time: then it is sent again ("Try again"). A file that failed to store or index
-        needs uploading again instead."""
+        needs uploading again instead: its sharing is saved, and nothing is sent."""
         async with meeting_files.for_key(meeting_id):
             material = await self._repository.get(meeting_id, material_id)
             if material.sharing is sharing and not retryable(material):
                 return material
-            return await self._reingest(
-                await self._repository.set_sharing(meeting_id, material_id, sharing)
+            resend = material.state is not IndexState.FAILED or retryable(material)
+            material = await self._repository.set_sharing(
+                meeting_id, material_id, sharing, afresh=resend
             )
+            return await self._reingest(material) if resend else material
 
     async def search(
         self,
@@ -255,8 +244,8 @@ class MeetingMaterials:
         among: Sequence[Material] | None = None,
     ) -> list[Passage]:
         """The passages of the meeting's Materials that `audience` may draw on, best first: at
-        most `limit`, else `MaterialLimits.search_limit`. `among` is the meeting's Materials, if
-        they were just read.
+        most `limit`, else `MaterialLimits.search_limit`. `among` is those of the meeting's
+        Materials to search, all of them if not given.
 
         Only Materials our own records say `audience` may see are asked for, and every passage
         is checked against them again: AWS calls its own filtering no security boundary.

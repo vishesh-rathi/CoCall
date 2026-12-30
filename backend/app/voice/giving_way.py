@@ -54,6 +54,11 @@ class GivingWay:
         """Paused, waiting to resume or stop."""
         return self.interruption.phase in (Phase.PAUSED, Phase.RESUMING)
 
+    @property
+    def resumes(self) -> int:
+        """How often it has gone on after a pause."""
+        return self.interruption.resumes
+
     def start(self) -> None:
         """The Agent's audio is going out: from now on, whoever speaks over it counts."""
         if not self._active:
@@ -95,10 +100,16 @@ class GivingWay:
         self._active = False
 
     def _apply(self, controls: list[Control]) -> None:
+        self._queue(controls)
+        self._follow_phase()
+
+    def _queue(self, controls: list[Control]) -> None:
         for control in controls:
             if control in (Control.PAUSE, Control.STOP) and self.silencing_at is None:
                 self.silencing_at = loop_seconds()
             self._controls.put_nowait(control)
+
+    def _follow_phase(self) -> None:
         match self.interruption.phase:
             case Phase.STOPPED:
                 if self.stopped_at is None:

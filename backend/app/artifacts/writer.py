@@ -1,28 +1,26 @@
-"""The writers: each drafts an Artifact's content, then lays it out as a file off the event
-loop. `KindWriter` hands each Artifact to the writer of its kind."""
+"""The one `ArtifactWriter`: each Artifact is drafted by the drafter of its kind, then laid out as
+that kind's file off the event loop."""
 
 import re
 import unicodedata
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable
 from functools import partial
 from typing import Protocol
 
 import anyio.to_thread
 
-from app.artifacts.deck_drafting import DeckDrafter
+from app.artifacts.blocks import printable
 from app.artifacts.docx import to_docx
-from app.artifacts.drafting import Draft, Drafter
+from app.artifacts.drafting import Draft
 from app.artifacts.model import (
     Artifact,
     ArtifactKind,
-    ArtifactWriter,
-    ArtifactWriteRefusedError,
+    ArtifactRequest,
     DeckTheme,
     Revision,
     WrittenArtifact,
 )
 from app.artifacts.pptx import to_pptx
-from app.artifacts.sheet_drafting import SheetDrafter
 from app.artifacts.themes import DeckTemplate
 from app.artifacts.xlsx import to_xlsx
 from app.core.ist import IST
@@ -43,80 +41,53 @@ class Drafts(Protocol):
     ) -> Draft: ...
 
 
-class DraftWriter:
-    """Drafts an Artifact with `drafter`, then lays it out with `render` as a file named with
-    `extension`."""
+type Templates = Callable[[DeckTheme | None], Awaitable[DeckTemplate]]
+"""What a Deck in a Theme is drawn on (`DeckThemes.template`)."""
 
+
+class DraftingWriter:
     def __init__(
-        self, drafter: Drafts, render: Render, extension: str, meeting_name: MeetingName
+        self,
+        meeting_name: MeetingName,
+        templates: Templates,
+        *,
+        document: Drafts,
+        spreadsheet: Drafts,
+        deck: Drafts,
     ) -> None:
-        self._drafter = drafter
-        self._render = render
-        self._extension = extension
         self._meeting_name = meeting_name
+        self._templates = templates
+        self._document = document
+        self._spreadsheet = spreadsheet
+        self._deck = deck
 
     async def write(self, artifact: Artifact, revision: Revision | None = None) -> WrittenArtifact:
-        meeting = await self._meeting_name(artifact.meeting_id)
-        draft = await self._drafter.draft(artifact, revision, meeting=meeting)
-        content = await anyio.to_thread.run_sync(self._render, artifact, draft, meeting)
+        drafter, render, extension = await self._of(artifact.request)
+        # A control character in the Owner's client name would leave no file openable.
+        meeting = printable(await self._meeting_name(artifact.meeting_id))
+        draft = await drafter.draft(artifact, revision, meeting=meeting)
+        content = await anyio.to_thread.run_sync(render, artifact, draft, meeting)
         number = artifact.latest.number
         return WrittenArtifact(
             title=draft.title,
-            filename=file_name(meeting, draft.title, artifact, number, self._extension),
+            filename=file_name(meeting, draft.title, artifact, number, extension),
             content=content,
             unsupported_figures=draft.unsupported_figures,
             blocks=draft.blocks,
             passages=draft.passages,
         )
 
-
-def document_writer(drafter: Drafter, meeting_name: MeetingName) -> DraftWriter:
-    return DraftWriter(drafter, to_docx, "docx", meeting_name)
-
-
-def spreadsheet_writer(drafter: SheetDrafter, meeting_name: MeetingName) -> DraftWriter:
-    return DraftWriter(drafter, to_xlsx, "xlsx", meeting_name)
-
-
-type Templates = Callable[[DeckTheme | None], Awaitable[DeckTemplate]]
-"""What a Deck in a Theme is drawn on (`DeckThemes.template`)."""
-
-
-class DeckWriter:
-    """Drafts a Deck, then lays it out in its Theme (ADR 0022): the Theme is found first, so
-    a Revision is laid out as its Version 1 was."""
-
-    def __init__(
-        self, drafter: DeckDrafter, meeting_name: MeetingName, templates: Templates
-    ) -> None:
-        self._drafter = drafter
-        self._meeting_name = meeting_name
-        self._templates = templates
-
-    async def write(self, artifact: Artifact, revision: Revision | None = None) -> WrittenArtifact:
-        template = await self._templates(artifact.request.theme)
-        render = partial(to_pptx, template=template)
-        writer = DraftWriter(self._drafter, render, "pptx", self._meeting_name)
-        return await writer.write(artifact, revision)
-
-
-def deck_writer(
-    drafter: DeckDrafter, meeting_name: MeetingName, templates: Templates
-) -> DeckWriter:
-    return DeckWriter(drafter, meeting_name, templates)
-
-
-class KindWriter:
-    """Writes each Artifact with the writer of its kind."""
-
-    def __init__(self, writers: Mapping[ArtifactKind, ArtifactWriter]) -> None:
-        self._writers = dict(writers)
-
-    async def write(self, artifact: Artifact, revision: Revision | None = None) -> WrittenArtifact:
-        writer = self._writers.get(artifact.request.kind)
-        if writer is None:
-            raise ArtifactWriteRefusedError(f"CoCall can't make a {artifact.request.kind} yet.")
-        return await writer.write(artifact, revision)
+    async def _of(self, request: ArtifactRequest) -> tuple[Drafts, Render, str]:
+        """The drafter, renderer and file extension of the request's kind."""
+        match request.kind:
+            case ArtifactKind.DOCUMENT:
+                return self._document, to_docx, "docx"
+            case ArtifactKind.SPREADSHEET:
+                return self._spreadsheet, to_xlsx, "xlsx"
+            case ArtifactKind.DECK:
+                # ADR 0022: a Revision is laid out in its Version 1's Theme.
+                template = await self._templates(request.theme)
+                return self._deck, partial(to_pptx, template=template), "pptx"
 
 
 def file_name(

@@ -13,14 +13,16 @@ from sqlalchemy import (
     Identity,
     Select,
     String,
+    cast,
     delete,
     func,
     select,
     update,
 )
-from sqlalchemy.dialects.postgresql import ARRAY, JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, JSONPATH
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import InstrumentedAttribute, Mapped, defer, mapped_column
+from sqlalchemy.sql.functions import Function
 
 from app.artifacts.blocks import Block, cited_passages
 from app.artifacts.model import (
@@ -94,7 +96,8 @@ class _VersionRow(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
-    def to_version(self) -> Version:
+    def to_version(self, sources: Sequence[str], materials: Sequence[str]) -> Version:
+        """`sources` are those the blocks cite; `materials` each passage's Material, in order."""
         return Version(
             number=self.number,
             status=VersionStatus(self.status),
@@ -105,7 +108,7 @@ class _VersionRow(Base):
             unsupported_figures=self.unsupported_figures,
             failure=self.failure,
             change=self.change,
-            cited_materials=_cited_materials(self.blocks or [], self.passages or []),
+            cited_materials=frozenset(map(UUID, cited_passages(materials, set(sources)))),
         )
 
     def to_revision(self, change: str, requested_at: datetime) -> Revision:
@@ -334,13 +337,19 @@ class ArtifactRepository:
         by_artifact: defaultdict[UUID, list[Version]] = defaultdict(list)
         if not artifact_ids:
             return by_artifact
+        # Lists need only which Materials each Version cites, not its blocks and passages.
         query = (
-            select(_VersionRow)
+            select(
+                _VersionRow,
+                _jsonb_all(_VersionRow.blocks, "$[*].sources[*]"),
+                _jsonb_all(_VersionRow.passages, "$[*].material_id"),
+            )
+            .options(defer(_VersionRow.blocks), defer(_VersionRow.passages))
             .where(_VersionRow.artifact_id.in_(artifact_ids))
             .order_by(_VersionRow.artifact_id, _VersionRow.number)
         )
-        for row in (await session.execute(query)).scalars().all():
-            by_artifact[row.artifact_id].append(row.to_version())
+        for row, sources, materials in (await session.execute(query)).all():
+            by_artifact[row.artifact_id].append(row.to_version(sources or [], materials or []))
         return by_artifact
 
 
@@ -390,9 +399,10 @@ def _theme(row: _ArtifactRow) -> DeckTheme | None:
     return PresetTheme(key=row.theme_preset or DEFAULT_THEME)
 
 
-def _cited_materials(
-    blocks: Sequence[dict[str, object]], passages: Sequence[dict[str, str]]
-) -> frozenset[UUID]:
-    """The Materials of the passages the blocks cite."""
-    sources = {source for block in blocks for source in Block.model_validate(block).sources}
-    return frozenset(UUID(passage["material_id"]) for passage in cited_passages(passages, sources))
+def _jsonb_all(
+    column: InstrumentedAttribute[list[dict[str, object]] | None]
+    | InstrumentedAttribute[list[dict[str, str]] | None],
+    path: str,
+) -> Function[Any]:
+    """Every value at `path` in the column's JSON; None where the column is."""
+    return func.jsonb_path_query_array(column, cast(path, JSONPATH), type_=JSONB)

@@ -5,11 +5,18 @@ from datetime import date
 
 import pytest
 
-from app.artifacts.figures import KnownFigures, figure_of, finder, held, unsupported
+from app.artifacts.figures import (
+    KnownFigures,
+    figure_of,
+    finder,
+    held,
+    unsupported,
+    unsupported_figure,
+)
 
 KNOWN = KnownFigures.of(
     [
-        "Enterprise floor is 40,00,000 and the discount 12.5",
+        "Enterprise floor is 40,00,000 and the discount 12.5 percent",
         "Renewal on 05.12.2026",
         "Pro is Rs 850000 a year, support $12,000",
         "Setup fee ₹2 crore",
@@ -137,3 +144,35 @@ def test_a_cells_currency_is_read_before_or_after_its_number(text: str, currency
 
     assert figure is not None and figure.currency is not None
     assert figure.currency.symbol == currency
+
+
+@pytest.mark.parametrize("text", ["A 30% discount.", "30 percent off.", "30 प्रतिशत की छूट"])
+def test_a_percentage_is_supported_only_by_a_percentage(text: str) -> None:
+    known = KnownFigures.of(["Let's meet at 3:30 with 30 users."])
+
+    assert unsupported(text, known) != []
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "We can give thirty percent.",
+        "Somewhere between 30 and 40 percent.",
+        "Plan,Discount (%)\nEnterprise,30",
+    ],
+)
+def test_a_percentage_the_sources_state_however_they_put_it_is_supported(source: str) -> None:
+    assert unsupported("A 30% discount.", KnownFigures.of([source])) == []
+
+
+def test_a_price_said_without_a_currency_still_supports_an_amount() -> None:
+    assert unsupported("₹30 a seat.", KnownFigures.of(["It's 30 a seat."])) == []
+
+
+def test_a_typed_cell_or_chart_value_that_is_a_percentage_needs_one_too() -> None:
+    bare = KnownFigures.of(["30 users."])
+
+    assert unsupported_figure("30%", bare)
+    assert unsupported_figure("30", bare, heading="Discount (%)")
+    assert not unsupported_figure("30", bare, heading="Seats")
+    assert not unsupported_figure("30%", KnownFigures.of(["A 30% cut."]))

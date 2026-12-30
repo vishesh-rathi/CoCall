@@ -8,6 +8,7 @@ import base64
 import json
 import logging
 from collections.abc import Callable, Sequence
+from functools import partial
 from typing import Self
 from urllib.parse import urlencode
 
@@ -18,14 +19,14 @@ from websockets.exceptions import ConnectionClosed
 from app.core.config import Settings
 from app.core.logs import shape_of
 from app.sarvam.connection import (
-    AUTH_HTTP,
-    RETRYABLE_HTTP,
     Pace,
     RetryableError,
     SarvamError,
-    loop_seconds,
+    connect_with_retries,
     open_websocket,
+    refusal,
 )
+from app.speech.model import loop_seconds
 from app.speech.recognition import (
     DEFAULT_STREAM_TIMING,
     Final,
@@ -273,7 +274,14 @@ class SarvamPool:
         finally:
             self._waiting -= 1
         try:
-            ws = await self._connect_with_retries(f"{self._url}?{urlencode(query)}")
+            ws = await connect_with_retries(
+                partial(self._connect, f"{self._url}?{urlencode(query)}"),
+                pace=self._pace,
+                attempts=self._timing.max_open_attempts,
+                backoff_s=self._timing.retry_backoff_s,
+                what="stream",
+                exhausted=SarvamUnavailableError,
+            )
         except BaseException:
             self._slots.release()
             raise
@@ -309,18 +317,6 @@ class SarvamPool:
         finally:
             heard.cancel()
             stream.abort()
-
-    async def _connect_with_retries(self, url: str) -> ClientConnection:
-        timing = self._timing
-        for attempt in range(timing.max_open_attempts):
-            await self._pace.wait()
-            try:
-                return await self._connect(url)
-            except RetryableError as e:
-                backoff = timing.retry_backoff_s * 2**attempt
-                log.warning("Sarvam rejected a new stream (%s); retrying in %.2fs", e, backoff)
-                await asyncio.sleep(backoff)
-        raise SarvamUnavailableError(f"no Sarvam stream after {timing.max_open_attempts} attempts")
 
     async def _connect(self, url: str) -> ClientConnection:
         timeout_s = self._timing.reply_timeout_s
@@ -363,11 +359,7 @@ def _from_close(code: int | None, error_code: str | None) -> Exception:
 
 
 def _from_http_status(status: int) -> Exception:
-    if status in AUTH_HTTP:
-        return SarvamAuthError(f"Sarvam rejected the API subscription key (HTTP {status})")
-    if status in RETRYABLE_HTTP:
-        return RetryableError(f"HTTP {status}")
-    return SarvamRejectedError(f"Sarvam refused the stream (HTTP {status})")
+    return refusal(status, what="stream", auth=SarvamAuthError, other=SarvamRejectedError)
 
 
 def _once(callback: Callable[[], None]) -> Callable[[], None]:

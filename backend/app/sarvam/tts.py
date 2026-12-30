@@ -29,13 +29,14 @@ from app.core.config import Settings
 from app.core.logs import shape_of
 from app.sarvam.connection import (
     AUTH_HTTP,
-    RETRYABLE_HTTP,
     Pace,
     RetryableError,
     SarvamError,
-    loop_seconds,
+    connect_with_retries,
     open_websocket,
+    refusal,
 )
+from app.speech.model import loop_seconds
 from app.transcript.model import MeetingId, indian_language
 
 log = logging.getLogger(__name__)
@@ -285,6 +286,15 @@ def _pieces(text: str) -> list[str]:
     return [text[i : i + _MAX_TEXT_CHARS] for i in range(0, len(text), _MAX_TEXT_CHARS)]
 
 
+def _log_spoken(segment_id: str, first_audio_s: float | None, characters: int) -> None:
+    log.info(
+        "Spoke segment %s: first audio after %s, %d characters billed",
+        segment_id,
+        "none" if first_audio_s is None else f"{first_audio_s * 1000:.0f} ms",
+        characters,
+    )
+
+
 class TtsStream:
     """One open Bulbul websocket in one voice. Speaks one segment at a time; pings itself while
     idle so Sarvam doesn't close it."""
@@ -318,16 +328,9 @@ class TtsStream:
         """Synthesise `text` now, yielding its audio until Sarvam's `final` for it. Ends early,
         without error, once `close()` is called. Raises SarvamTtsError if Sarvam refuses it,
         closes the stream, or sends no audio within `first_audio_timeout_s`."""
-        if self._segment is not None:
-            raise RuntimeError(f"TTS stream is still speaking segment {self._segment}")
-        if self.closed:
-            raise SarvamTtsClosedError("the TTS stream is closed")
-        self._segment = segment_id
         started_at = loop_seconds()
+        await self._request(segment_id, text)
         first_audio_s: float | None = None
-        for piece in _pieces(text):
-            await self._send({"type": "text", "data": {"text": piece}})
-        await self._send({"type": "flush"})
         while (message := await self._receive(segment_id)) is not None:
             match message:
                 case _Audio():
@@ -336,17 +339,22 @@ class TtsStream:
                     yield AudioFrame(segment_id, message.data.audio)
                 case _Event(data=_EventData(event_type="final")):
                     self._segment = None
-                    log.info(
-                        "Spoke segment %s: first audio after %s, %d characters billed",
-                        segment_id,
-                        "none" if first_audio_s is None else f"{first_audio_s * 1000:.0f} ms",
-                        len(text),
-                    )
+                    _log_spoken(segment_id, first_audio_s, len(text))
                     return
                 case _Error():
                     raise _from_error(message.data)
                 case _Event():
                     pass
+
+    async def _request(self, segment_id: str, text: str) -> None:
+        if self._segment is not None:
+            raise RuntimeError(f"TTS stream is still speaking segment {self._segment}")
+        if self.closed:
+            raise SarvamTtsClosedError("the TTS stream is closed")
+        self._segment = segment_id
+        for piece in _pieces(text):
+            await self._send({"type": "text", "data": {"text": piece}})
+        await self._send({"type": "flush"})
 
     async def close(self) -> None:
         """Close now, abandoning any audio still in flight: Bulbul has no cancel message."""
@@ -570,29 +578,36 @@ class TtsPool:
             self._refill_soon(meeting_id)
 
     async def _open(self, meeting_id: MeetingId, voice: Voice) -> TtsStream:
-        timing = self._timing
-        for attempt in range(timing.max_open_attempts):
-            await self._pace.wait()
+        async def connect_once() -> tuple[ClientConnection, Voice]:
+            nonlocal voice
             try:
-                ws = await self._connect(voice)
+                return await self._connect(voice), voice
             except SarvamTtsVoiceError as e:
-                fallback = self._voices.refuse(voice, str(e))
-                if fallback is None:
-                    raise
-                for meeting in self._meetings.values():
-                    if meeting.voice == voice:
-                        meeting.voice = fallback
-                voice = fallback
-                continue
-            except RetryableError as e:
-                backoff = timing.retry_backoff_s * 2**attempt
-                log.warning("Sarvam rejected a new TTS stream (%s); retrying in %.2fs", e, backoff)
-                await asyncio.sleep(backoff)
-                continue
-            return TtsStream(ws, voice, timing, lambda s: self._stream_closed(meeting_id, s))
-        raise SarvamTtsUnavailableError(
-            f"no Sarvam TTS stream after {timing.max_open_attempts} attempts"
+                voice = self._fall_back(voice, e)
+                await self._pace.wait()
+                return await self._connect(voice), voice
+
+        timing = self._timing
+        ws, spoken_in = await connect_with_retries(
+            connect_once,
+            pace=self._pace,
+            attempts=timing.max_open_attempts,
+            backoff_s=timing.retry_backoff_s,
+            what="TTS stream",
+            exhausted=SarvamTtsUnavailableError,
         )
+        return TtsStream(ws, spoken_in, timing, lambda s: self._stream_closed(meeting_id, s))
+
+    def _fall_back(self, voice: Voice, refused: SarvamTtsVoiceError) -> Voice:
+        """The default voice in place of a refused one, for every meeting speaking it; raises
+        `refused` if it was the default."""
+        fallback = self._voices.refuse(voice, str(refused))
+        if fallback is None:
+            raise refused
+        for meeting in self._meetings.values():
+            if meeting.voice == voice:
+                meeting.voice = fallback
+        return fallback
 
     async def _connect(self, voice: Voice) -> ClientConnection:
         ws = await open_websocket(
@@ -657,11 +672,7 @@ async def _settle(ws: ClientConnection) -> None:
 
 
 def _from_http_status(status: int) -> Exception:
-    if status in AUTH_HTTP:
-        return SarvamTtsAuthError(f"Sarvam rejected the API subscription key (HTTP {status})")
     if status == _OUT_OF_CREDITS:
         log.error("Sarvam is OUT OF CREDITS (402): the Agent cannot speak until it is topped up")
         return SarvamTtsCreditsError("Sarvam is out of credits (HTTP 402)")
-    if status in RETRYABLE_HTTP:
-        return RetryableError(f"HTTP {status}")
-    return SarvamTtsError(f"Sarvam refused the TTS stream (HTTP {status})")
+    return refusal(status, what="TTS stream", auth=SarvamTtsAuthError, other=SarvamTtsError)

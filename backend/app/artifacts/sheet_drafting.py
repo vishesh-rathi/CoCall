@@ -20,20 +20,18 @@ from typing import Any, Literal
 import anyio.to_thread
 from pydantic import BaseModel, ConfigDict, Field, create_model
 
-from app.artifacts.blocks import BOLD, Block, BlockKind, Total, printable
+from app.artifacts.blocks import BOLD, Block, BlockKind, Total
 from app.artifacts.cells import currencies_read, single, unreadable
 from app.artifacts.drafting import (
+    Checker,
     Draft,
-    Drafter,
-    Writing,
     cited_sources,
+    one_line,
     plain,
-    prompt_for,
-    unsourced_contacts,
     version_json,
     written_sources,
 )
-from app.artifacts.figures import KnownFigures, figure_of, unsupported, unsupported_figure
+from app.artifacts.figures import KnownFigures, figure_of, unsupported_figure
 from app.artifacts.formulas import FUNCTIONS, Formula, FormulaError, check_order, parse
 from app.artifacts.model import (
     Artifact,
@@ -43,6 +41,7 @@ from app.artifacts.model import (
     Revision,
     Source,
 )
+from app.artifacts.sources import SourceGatherer, Writing, prompt_for
 from app.core.figures import canonical
 from app.llm import Model, untrusted
 
@@ -299,10 +298,10 @@ Answer each key asked for with that column's corrected formula, under these rule
 
 class SheetDrafter:
     def __init__(
-        self, model: Model, drafter: Drafter, limits: SheetLimits = DEFAULT_SHEET_LIMITS
+        self, model: Model, gatherer: SourceGatherer, limits: SheetLimits = DEFAULT_SHEET_LIMITS
     ) -> None:
         self._model = model
-        self._drafter = drafter
+        self._gatherer = gatherer
         self._limits = limits
 
     async def draft(
@@ -315,7 +314,7 @@ class SheetDrafter:
         columns = artifact.request.columns
         if not columns:
             raise ArtifactWriteRefusedError(NO_COLUMNS)
-        writing = await self._drafter.gather(artifact, revision, _sheet_json, meeting=meeting)
+        writing = await self._gatherer.gather(artifact, revision, _sheet_json, meeting=meeting)
         answer = await self._ask(writing)
         formulas, problems = _parsed(answer, columns)
         dropped: list[str] = []
@@ -383,11 +382,11 @@ class SheetDrafter:
             plan.total if column.type in _TOTALLED.get(plan.total, ()) else ""
             for plan, column in zip(answer.plans, columns, strict=True)
         ]
-        known, sourced = writing.known(), writing.sourced()
+        checker = writing.checker()
         rows: list[tuple[str, ...]] = []
         seen: set[tuple[str, ...]] = set()
         for cells in answer.rows:
-            row = _row(cells, columns, formulas, known)
+            row = _row(cells, columns, formulas, checker.known)
             if not any(row) or row in seen or (any(totals) and _is_total_row(row, columns)):
                 continue
             seen.add(row)
@@ -401,7 +400,7 @@ class SheetDrafter:
                 )
         notes += [f"“{name}” could not be calculated, so it is left empty." for name in dropped]
         notes += _unreadable_notes(rows, columns, formulas, totals)
-        flagged = [flag for row in rows for flag in _flags(row, columns, formulas, known, sourced)]
+        flagged = [flag for row in rows for flag in _flags(row, columns, formulas, checker)]
         sheet = Block(
             kind=BlockKind.SHEET,
             text=plain(answer.rows_are),
@@ -419,11 +418,11 @@ class SheetDrafter:
         )
         blocks = [sheet]
         if notes:
-            noted = [flag for note in notes for flag in _text_flags(note, known, sourced)]
+            noted = [flag for note in notes for flag in checker.flags(note)]
             blocks.append(
                 Block(kind=BlockKind.BULLETS, items=tuple(notes), unsupported=tuple(noted))
             )
-        return writing.draft(answer.title, answer.subtitle, tuple(blocks))
+        return writing.draft(answer.title, answer.subtitle, tuple(blocks), checker)
 
 
 def columns_json(columns: Sequence[Column]) -> str:
@@ -573,7 +572,9 @@ def _mixed_currencies(
         if column.type is not ColumnType.CURRENCY:
             continue
         if at in formulas:
-            found = {c for row in rows for c in currencies_read(formulas[at], row, columns)}
+            found = {
+                c for row in rows for c in currencies_read(formulas[at], row, columns, formulas)
+            }
         else:
             found = {
                 f.currency for row in rows if row[at] and (f := figure_of(row[at])) and f.currency
@@ -609,15 +610,14 @@ def _unreadable_notes(
 
 
 def _cell(text: str) -> str:
-    return " ".join(printable(text).replace(BOLD, "").split())[:MAX_CELL_CHARS]
+    return one_line(text.replace(BOLD, ""))[:MAX_CELL_CHARS]
 
 
 def _flags(
     row: Sequence[str],
     columns: Sequence[Column],
     formulas: Mapping[int, Formula],
-    known: KnownFigures,
-    sourced: str,
+    checker: Checker,
 ) -> list[str]:
     """The row's values that no source states, as written."""
     flagged: list[str] = []
@@ -625,12 +625,8 @@ def _flags(
         if not value or at in formulas:
             continue
         if column.type in _NUMERIC:
-            if unsupported_figure(value, known):
+            if unsupported_figure(value, checker.known):
                 flagged.append(value)
         elif column.type in {ColumnType.TEXT, ColumnType.DATE}:
-            flagged += _text_flags(value, known, sourced)
+            flagged += checker.flags(value)
     return flagged
-
-
-def _text_flags(text: str, known: KnownFigures, sourced: str) -> list[str]:
-    return [*unsupported(text, known), *unsourced_contacts(text, sourced)]

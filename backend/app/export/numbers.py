@@ -7,9 +7,7 @@ A date is one value however it is written ("20.11.2026", "20 November 2026", "ре
 import re
 from datetime import date
 
-from app.core.dates import dates_in as dates_in
-from app.core.dates import days_in as days_in
-from app.core.dates import without_dates as without_dates
+from app.core.dates import dates_in, without_dates
 from app.core.figures import amounts, figures, in_digits
 
 _WORD = re.compile(r"[^\W\d_](?:[^\W\d_]|[\u0900-\u0903\u093a-\u094f])*")

@@ -340,3 +340,50 @@ def test_a_stream_restores_as_the_whole_would_however_it_is_chunked(
         at += size
 
     assert "".join(restored_stream(redaction, chunks)) == redaction.restore(whole, Audience.PANEL)
+
+
+_SPOKEN_PHONE = ("nine eight seven six five", "four three two one zero")
+
+
+def _sent_and_back(text: str) -> str:
+    """`text` as sent, once it is shown to come back whole through a `Restorer`."""
+    redaction = Redaction()
+    sent = redaction.redact(text)
+    restorer = redaction.restorer(Audience.PANEL)
+    assert restorer.feed(sent) + restorer.flush() == text
+    return untagged(sent)
+
+
+def test_a_phone_number_said_over_two_lines_is_replaced_on_both() -> None:
+    first, second = _SPOKEN_PHONE
+
+    sent = _sent_and_back(f"Ravi: my number is {first}\n{second} for the pilot")
+
+    assert sent == "Ravi: my number is <PHONE_1>\n<PHONE_2> for the pilot"
+
+
+def test_an_email_spelt_over_two_lines_is_replaced_on_both() -> None:
+    sent = _sent_and_back("Please write to rahul\nat gmail dot com today")
+
+    assert sent == "Please write to <EMAIL_1>\n<EMAIL_2> today"
+
+
+def test_a_number_finished_on_a_line_added_later_is_replaced_on_both() -> None:
+    """The first line alone says too few digits to be a number, and was read and remembered."""
+    first = "Meera: the other one is eight seven six five four"
+    assert _sent_and_back(first) == first
+
+    sent = _sent_and_back(f"{first}\nthree two one zero nine, okay")
+
+    assert sent == "Meera: the other one is <PHONE_1>\n<PHONE_2>, okay"
+
+
+def test_a_number_begun_on_a_remembered_line_is_replaced_on_the_new_one() -> None:
+    first = "Kiran: reach me on seven seven eight eight nine nine"
+    second = "double one double two, thanks"
+    _sent_and_back(first)
+
+    sent = _sent_and_back(f"{first}\n{second}")
+
+    assert sent == "Kiran: reach me on <PHONE_1>\n<PHONE_2>, thanks"
+    assert _sent_and_back(f"{first}\n{second}") == sent

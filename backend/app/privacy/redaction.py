@@ -212,10 +212,12 @@ class Redaction:
         _REDACTED.add(redacted)
         return redacted
 
-    def _remember(self) -> None:
+    def prepare_to_restore(self) -> None:
         """Note what in each text sent could be an identifier, so the model writing it back
         (with a context word that makes it read as one) isn't taken for an invention.
-        Credentials are already replaced, so none is kept."""
+        Credentials are already replaced, so none is kept.
+
+        `restore` does this itself; a caller on the event loop does it first, in a thread."""
         for sent in self._sent:
             read = normalised(sent).text
             for pattern in (_NUMBER, _TOKEN):
@@ -275,7 +277,7 @@ class Redaction:
         held it in some format (or held it without the context word that makes it read as an
         identifier now) and `audience` may read its kind. A credential is withheld whatever its
         source."""
-        self._remember()
+        self.prepare_to_restore()
         parts: list[str] = []
         at = 0
         for found in self._find(_PLACEHOLDER.sub(_blanked, text)):

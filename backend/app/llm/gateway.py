@@ -7,6 +7,7 @@ model adapter, so no use of a model can skip a wrapper or restore for the wrong 
 """
 
 from collections.abc import Mapping
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from functools import cache
 
@@ -49,18 +50,36 @@ class Role(StrEnum):
     """Whether someone who said the Agent's name was speaking to it."""
 
 
-_AUDIENCES = {
-    Role.ANSWER_MEETING: Audience.MEETING,
-    Role.ANSWER_PANEL: Audience.PANEL,
-    Role.CAREFUL: Audience.PANEL,
-    Role.FAST: Audience.PANEL,
-    Role.ARTIFACT: Audience.PANEL,
-    Role.VOICE: Audience.MEETING,
-}
 _ARTIFACT_TIMEOUT_S = 590.0
 """An Artifact is long writing: a deck or a sheet takes minutes."""
 _DECISION_TIMEOUT_S = 10.0
 """A decision asked of a language model, which someone may be waiting on."""
+
+
+@dataclass(frozen=True, slots=True)
+class _Writer:
+    """What fixes a role that writes text: its model, who reads what it writes, how hard it
+    reasons (None: the model's default) and how long a request may take."""
+
+    model_id: str
+    audience: Audience
+    effort: ReasoningEffort | None = None
+    timeout_s: float = TIMEOUT_S
+
+
+def _writers(settings: Settings) -> Mapping[Role, _Writer]:
+    answer = settings.answer_llm_model
+    meeting = _Writer(answer, Audience.MEETING, settings.answer_llm_effort)
+    return {
+        Role.ANSWER_MEETING: meeting,
+        Role.ANSWER_PANEL: _Writer(answer, Audience.PANEL, settings.answer_llm_effort),
+        Role.CAREFUL: _Writer(settings.llm_model, Audience.PANEL, settings.llm_effort),
+        Role.FAST: _Writer(settings.llm_fast_model, Audience.PANEL),
+        Role.ARTIFACT: _Writer(
+            settings.artifact_llm_model, Audience.PANEL, timeout_s=_ARTIFACT_TIMEOUT_S
+        ),
+        Role.VOICE: replace(meeting, model_id=settings.voice_llm_model or answer),
+    }
 
 
 class Gateway:
@@ -82,21 +101,7 @@ class Gateway:
         self._settings = settings
         self._langfuse = langfuse
         self._policy = policy
-        self._models = {
-            Role.ANSWER_MEETING: settings.answer_llm_model,
-            Role.ANSWER_PANEL: settings.answer_llm_model,
-            Role.CAREFUL: settings.llm_model,
-            Role.FAST: settings.llm_fast_model,
-            Role.ARTIFACT: settings.artifact_llm_model,
-            Role.VOICE: settings.voice_llm_model or settings.answer_llm_model,
-        }
-        # A role not listed reasons at its model's default effort.
-        self._efforts = {
-            Role.ANSWER_MEETING: settings.answer_llm_effort,
-            Role.ANSWER_PANEL: settings.answer_llm_effort,
-            Role.VOICE: settings.answer_llm_effort,
-            Role.CAREFUL: settings.llm_effort,
-        }
+        self._writers = _writers(settings)
         self._decision_models = {
             Role.CLAIM_GATE: settings.claim_decision_model,
             Role.WEB_GATE: settings.web_decision_model,
@@ -111,11 +116,13 @@ class Gateway:
 
     def model(self, role: Role) -> Model:
         model = self._fake_models.get(role) or self._language_model(role)
-        return GuardedModel(RedactingModel(model, _AUDIENCES[role], self._policy))
+        audience = self._writers[role].audience
+        return GuardedModel(RedactingModel(model, audience, self._policy))
 
     def streaming(self, role: Role) -> StreamingModel:
         model = self._fake_streaming.get(role) or self._language_model(role)
-        return GuardedStreaming(RedactingStreaming(model, _AUDIENCES[role], self._policy))
+        audience = self._writers[role].audience
+        return GuardedStreaming(RedactingStreaming(model, audience, self._policy))
 
     def decisions(self, role: Role, http: httpx.AsyncClient) -> DecisionModel:
         """Decision models answer with probabilities, never text, so only redaction applies."""
@@ -127,11 +134,12 @@ class Gateway:
             return OpenRouterDecisions.from_settings(
                 http, self._settings, self._decision_models[role], self._langfuse
             )
-        return PromptedDecisions(self._client(self._models[Role.FAST], _DECISION_TIMEOUT_S, None))
+        fast = self._writers[Role.FAST].model_id
+        return PromptedDecisions(self._client(fast, _DECISION_TIMEOUT_S, None))
 
     def _language_model(self, role: Role) -> OpenAICompatibleModel:
-        timeout_s = _ARTIFACT_TIMEOUT_S if role is Role.ARTIFACT else TIMEOUT_S
-        return self._client(self._models[role], timeout_s, self._efforts.get(role))
+        writer = self._writers[role]
+        return self._client(writer.model_id, writer.timeout_s, writer.effort)
 
     @cache  # noqa: B019 -- one Gateway per process; each model's client is built once and shared
     def _client(

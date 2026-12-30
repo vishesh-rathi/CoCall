@@ -11,6 +11,7 @@ from pydantic import BaseModel
 from app.api.deps import ServicesDep, VisibleMeeting, get_services
 from app.api.errors import MEETING_OVER
 from app.api.ingest import VOICE_PATH
+from app.core.lifetimes import Mute
 from app.meetings import MeetingOverError
 from app.voice import VoiceState, page_html
 
@@ -73,8 +74,7 @@ async def mute_voice(
     if not meeting.voice:
         raise HTTPException(status.HTTP_409_CONFLICT, _NO_VOICE)
     try:
-        async with services.meetings.changing_mutes(meeting.id, voice=body.muted):
-            await services.voice.mute(meeting.id, body.muted)
+        await services.meetings.mute(meeting.id, Mute.VOICE, body.muted)
     except MeetingOverError as error:
         raise HTTPException(status.HTTP_409_CONFLICT, MEETING_OVER) from error
     log.info("Voice of meeting %s %s", meeting.id, "muted" if body.muted else "unmuted")

@@ -10,9 +10,9 @@ from sqlalchemy import (
     ForeignKey,
     Select,
     String,
+    bindparam,
     case,
     delete,
-    exists,
     func,
     select,
     update,
@@ -25,11 +25,18 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.accounts import User, UserId, normalize_email
 from app.core.audit import purge
 from app.core.db import Base, SessionFactory, writing_for_meeting
+from app.core.lifetimes import Mute
 from app.meetings.model import Meeting, MeetingPhase, MeetingStatus, Platform
 from app.transcript.model import MeetingId
 
 _ACTIVE = (MeetingStatus.JOINING.value, MeetingStatus.IN_CALL.value)
 _UNFINISHED = (MeetingStatus.CREATED.value, *_ACTIVE)
+# Written into the SQL, not bound: a generic plan can't tell that a bound value fits the partial
+# indexes' conditions.
+_ACTIVE_IN_SQL = bindparam("active", _ACTIVE, expanding=True, literal_execute=True, type_=String())
+_UNFINISHED_IN_SQL = bindparam(
+    "unfinished", _UNFINISHED, expanding=True, literal_execute=True, type_=String()
+)
 DELETED_WHILE_JOINING = "The meeting was deleted before CoCall got into the call."
 
 # owner_id's foreign key to users exists in the migrations; the ORM leaves it out so that
@@ -129,7 +136,7 @@ class _MeetingRow(Base):
         )
 
 
-_AGENT_SENT = (_MeetingRow.status.in_(_ACTIVE), _MeetingRow.bot_id.is_not(None))
+_AGENT_SENT = (_MeetingRow.status.in_(_ACTIVE_IN_SQL), _MeetingRow.bot_id.is_not(None))
 """Its Agent was sent and hasn't left yet: joining or in call."""
 
 
@@ -199,14 +206,14 @@ class MeetingRepository:
 
     async def involving(self, user: User) -> list[Meeting]:
         """Meetings the user owns or is a Delegate of, newest first; the access policy decides."""
-        is_delegate = exists().where(
-            _DelegateRow.meeting_id == _MeetingRow.id,
-            _DelegateRow.email == normalize_email(user.email),
-            _DelegateRow.removed.is_(False),
+        # A union, so each half is found by its own index: an OR would read every meeting.
+        owned = _present(select(_MeetingRow.id)).where(_MeetingRow.owner_id == user.id)
+        delegated = select(_DelegateRow.meeting_id).where(
+            _DelegateRow.email == normalize_email(user.email), _DelegateRow.removed.is_(False)
         )
         query = (
             _present(select(_MeetingRow))
-            .where((_MeetingRow.owner_id == user.id) | is_delegate)
+            .where(_MeetingRow.id.in_(owned.union(delegated)))
             .order_by(_MeetingRow.created_at.desc(), _MeetingRow.id)
         )
         return await self._all(query)
@@ -219,9 +226,6 @@ class MeetingRepository:
             else_=_MeetingRow.status,
         )
         return await self._update(meeting_id, bot_id=bot_id, status=joining)
-
-    async def set_status(self, meeting_id: MeetingId, status: MeetingStatus) -> Meeting:
-        return await self._update(meeting_id, status=status.value)
 
     async def failed_to_send(self, meeting_id: MeetingId, reason: str) -> Meeting:
         return await self._update(
@@ -251,7 +255,7 @@ class MeetingRepository:
         database went away, while it was being sent."""
         return await self._all(
             _present(select(_MeetingRow)).where(
-                _MeetingRow.status.in_(_UNFINISHED),
+                _MeetingRow.status.in_(_UNFINISHED_IN_SQL),
                 _MeetingRow.bot_id.is_(None),
                 _MeetingRow.created_at < created_before,
             )
@@ -413,15 +417,10 @@ class MeetingRepository:
     async def set_client_name(self, meeting_id: MeetingId, name: str | None) -> Meeting:
         return await self._update(meeting_id, client_name=name)
 
-    async def set_mutes(
-        self, meeting_id: MeetingId, *, voice: bool | None = None, chat: bool | None = None
-    ) -> bool:
+    async def set_mute(self, meeting_id: MeetingId, what: Mute, muted: bool) -> bool:
         """False if the meeting closed since the request was admitted."""
-        values = {"voice_muted": voice, "chat_muted": chat}
         return await self._update_unfinished(
-            meeting_id,
-            _MeetingRow.deleted_at.is_(None),
-            **{key: value for key, value in values.items() if value is not None},
+            meeting_id, _MeetingRow.deleted_at.is_(None), **{f"{what}_muted": muted}
         )
 
     async def set_on_owners_side(

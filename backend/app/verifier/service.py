@@ -15,6 +15,7 @@ Unverifiable is a Finding. One meeting is judged by one pass at a time.
 """
 
 import logging
+from collections import defaultdict
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -71,6 +72,11 @@ class VerifierLimits:
     """The wait after a retry that failed, doubled after each one."""
     max_retry_backoff_s: float = 3600.0
     web: WebLimits = DEFAULT_WEB_LIMITS
+    max_concurrent_rejudgements: int = 4
+    """Claims judged again at once across the process, by post-call passes and the sweep."""
+
+
+DEFAULT_VERIFIER_LIMITS = VerifierLimits()
 
 
 async def _always_active(_meeting_id: MeetingId) -> MeetingPhase:
@@ -145,7 +151,7 @@ class Verifier:
         web_checks_on: MeetingFlag,
         phase_of: PhaseOf = _always_active,
         private_names: PrivateNames | None = None,
-        limits: VerifierLimits = VerifierLimits(),
+        limits: VerifierLimits = DEFAULT_VERIFIER_LIMITS,
         web_share: WebShare | None = None,
     ) -> None:
         """`phase_of` says whether a meeting is still on, over or deleted. A web query naming a
@@ -167,6 +173,7 @@ class Verifier:
         self._limits = limits
         self._capacity = anyio.CapacityLimiter(self._limits.max_concurrent_checks)
         self._web_capacity = anyio.CapacityLimiter(self._limits.max_concurrent_web_checks)
+        self._rejudging = anyio.CapacityLimiter(self._limits.max_concurrent_rejudgements)
         self._passes = KeyedLocks[MeetingId]()
         self._retries = _Retries(self._limits.retry_backoff_s, self._limits.max_retry_backoff_s)
         self._web_under_way = set[VerdictId]()
@@ -291,16 +298,17 @@ class Verifier:
         return current or stored
 
     async def judge_remaining(self, meeting_id: MeetingId) -> None:
-        """The post-call pass: Claims without a number, date or named thing, judged now."""
+        """The post-call pass: Claims without a number, date or named thing, judged now. A meeting
+        deleted while live ends too, but nothing of it may then leave for a model or the web."""
+        if await self._phase_of(meeting_id) is MeetingPhase.GONE:
+            return
         async with self._passes.for_key(meeting_id):
-            for verdict in await self._verdicts.awaiting_judgement(meeting_id):
-                await self._rejudged(verdict)
+            await self._rejudge_all(await self._verdicts.awaiting_judgement(meeting_id))
 
     async def recheck_after_indexing(self, meeting_id: MeetingId) -> None:
         """Claims found Unverifiable while a Material was Indexing, judged again now it is Ready."""
         async with self._passes.for_key(meeting_id):
-            for verdict in await self._verdicts.awaiting_indexing(meeting_id):
-                await self._rejudged(verdict)
+            await self._rejudge_all(await self._verdicts.awaiting_indexing(meeting_id))
 
     async def forget_material(self, material_id: MaterialId) -> None:
         """A Material purged for good leaves no passage, quote or correction behind."""
@@ -337,16 +345,33 @@ class Verifier:
             if verdict.id is not None
         }
         self._retries.keep_only(set(missing))
-        for verdict_id, verdict in missing.items():
-            if verdict_id in self._web_under_way or not self._retries.due(verdict_id):
-                continue
-            if await self._phase_of(verdict.meeting_id) is MeetingPhase.GONE:
-                continue
-            unjudged = verdict.finding(Source.MATERIALS) is None
-            if not unjudged and not await self._web_wanted(verdict):
-                continue
-            async with self._passes.for_key(verdict.meeting_id):
-                await self._rejudged(verdict, missing_only=True)
+        due: defaultdict[MeetingId, list[Verdict]] = defaultdict(list)
+        for verdict in missing.values():
+            if await self._due(verdict):
+                due[verdict.meeting_id].append(verdict)
+        for meeting_id, verdicts in due.items():
+            async with self._passes.for_key(meeting_id):
+                await self._rejudge_all(verdicts, missing_only=True)
+
+    async def _due(self, verdict: Verdict) -> bool:
+        """Whether a missing Finding of the Verdict is to be tried again now."""
+        assert verdict.id is not None
+        if verdict.id in self._web_under_way or not self._retries.due(verdict.id):
+            return False
+        if await self._phase_of(verdict.meeting_id) is MeetingPhase.GONE:
+            return False
+        return verdict.finding(Source.MATERIALS) is None or await self._web_wanted(verdict)
+
+    async def _rejudge_all(
+        self, verdicts: Sequence[Verdict], *, missing_only: bool = False
+    ) -> None:
+        async def rejudge(verdict: Verdict) -> None:
+            async with self._rejudging:
+                await self._rejudged(verdict, missing_only=missing_only)
+
+        async with anyio.create_task_group() as rejudging:
+            for verdict in verdicts:
+                rejudging.start_soon(rejudge, verdict)
 
     async def _rejudged(self, verdict: Verdict, *, missing_only: bool = False) -> None:
         """Judged against its Sources again; with `missing_only`, only by those whose Finding
@@ -362,17 +387,22 @@ class Verifier:
             ) as traced:
                 judged = await self._judged(verdict, speaker, missing_only=missing_only)
                 traced.output({"outcome": _outcome(judged)})
-            if missing_only and await self._still_missing(judged):
+            written = judged == verdict or await self._written(judged, was=verdict)
+            # A refused write backs off too, or the next sweep would pay for the same again.
+            if not written or (missing_only and await self._still_missing(judged)):
                 self._retries.failed(verdict.id)
-            if judged != verdict:
-                stored = await self._verdicts.replace(judged, was=verdict)
-                if stored is None:
-                    log.info("Verdict %s changed while judged again; left as it is", verdict.id)
-                else:
-                    self._published(stored)
         except Exception:
             self._retries.failed(verdict.id)
             log.exception("Couldn't judge Verdict %s again", verdict.id)
+
+    async def _written(self, judged: Verdict, *, was: Verdict) -> bool:
+        """Stored and pushed, unless the Verdict changed meanwhile."""
+        stored = await self._verdicts.replace(judged, was=was)
+        if stored is None:
+            log.info("Verdict %s changed while judged again; left as it is", was.id)
+            return False
+        self._published(stored)
+        return True
 
     async def _still_missing(self, verdict: Verdict) -> bool:
         return verdict.finding(Source.MATERIALS) is None or (

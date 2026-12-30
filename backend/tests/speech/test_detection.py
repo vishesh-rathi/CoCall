@@ -481,3 +481,35 @@ def test_inconsistent_timing_is_refused() -> None:
         DetectionTiming(sentence_pause=TURN_PAUSE)
     with pytest.raises(ValueError, match="question pause"):
         DetectionTiming(question_pause=TURN_PAUSE)
+
+
+def test_a_gap_in_delivery_leaves_nothing_from_before_it_in_the_next_utterance() -> None:
+    detector = SpeechDetector()
+    assert feed(detector, frames("v" * 5)) == []
+
+    later = 10_000
+    assert kinds(feed(detector, frames("v"), start_frame=later)) == []
+    [started, *_] = feed(detector, frames("v" * 8), start_frame=later + 1)
+
+    assert isinstance(started, SpeechStarted)
+    assert started.at == at(later)
+
+
+def test_a_run_of_voice_does_not_outlast_a_gap_in_delivery() -> None:
+    detector = SpeechDetector(voice=True)
+    feed(detector, frames("v"))
+
+    events = feed(detector, frames("v"), start_frame=10_000)
+
+    assert [e for e in events if isinstance(e, SpeechVoiced)] == []
+
+
+def test_packets_timed_unevenly_keep_the_first_word() -> None:
+    detector = SpeechDetector()
+    feed(detector, frames("v" * 5))
+
+    uneven = 5 + 4  # 120 ms late: jitter, not a mute.
+    [started, *_] = feed(detector, frames("v"), start_frame=uneven)
+
+    assert isinstance(started, SpeechStarted)
+    assert started.at == at(0)

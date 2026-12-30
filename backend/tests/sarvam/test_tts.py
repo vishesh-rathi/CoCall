@@ -213,6 +213,17 @@ async def test_opening_gives_up_after_repeated_rejections(fake: FakeSarvamTts) -
     await pool.aclose()
 
 
+async def test_giving_up_on_a_stream_does_not_wait_out_one_more_backoff(
+    fake: FakeSarvamTts,
+) -> None:
+    fake.http_rejections = [429]
+    pool = pool_for(fake, replace(TIMING, max_open_attempts=1, retry_backoff_s=10.0))
+
+    async with asyncio.timeout(2):
+        with pytest.raises(SarvamTtsUnavailableError):
+            await pool.synthesize("hi-IN", "ok")
+
+
 async def test_new_streams_are_paced_apart(fake: FakeSarvamTts) -> None:
     spacing = 0.15
     pool = pool_for(fake, replace(TIMING, open_spacing_s=spacing))

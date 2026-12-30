@@ -15,7 +15,8 @@ from fastapi.responses import RedirectResponse
 from pydantic import BaseModel
 
 from app.api.deps import CurrentUser, ServicesDep, VisibleMeeting
-from app.api.errors import too_large, too_many, wait_for
+from app.api.errors import too_many, wait_for
+from app.api.upload_limit import read_at_most
 from app.core.audit import TRASH_RETENTION
 from app.materials import (
     IndexState,
@@ -109,9 +110,7 @@ async def upload_material(
     try:
         # The body waits on disk until its turn.
         async with services.materials.turn_to_upload(meeting.id):
-            content = await file.read(max_bytes + 1)
-            if len(content) > max_bytes:
-                raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, too_large(max_bytes))
+            content = await read_at_most(file, max_bytes)
             material = await services.materials.upload(
                 meeting.id,
                 filename=(file.filename or "material.txt")[-255:],

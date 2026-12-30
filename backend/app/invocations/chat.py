@@ -104,7 +104,7 @@ class ChatInvocations:
         lifetimes: MeetingLifetimes,
     ) -> None:
         """`rates` are shared with spoken Invocations, so the limits count both; `lifetimes`
-        keeps the chat mute for the meeting's life."""
+        says whether chat answers are muted and whether the meeting is over."""
         self._answers = answers
         self._chat = chat
         self._limits = limits
@@ -112,12 +112,9 @@ class ChatInvocations:
         self._answering: dict[MeetingId, _Answering] = {}
         self._lifetimes = lifetimes
 
-    def mute(self, meeting_id: MeetingId, muted: bool) -> None:
-        """Muted, the Agent ignores `@CoCall` in the meeting's chat until unmuted; an answer
-        already on its way is still posted. `Meetings.changing_mutes` keeps it across a restart."""
-        self._lifetimes.mute(meeting_id, Mute.CHAT, muted)
-
     def is_muted(self, meeting_id: MeetingId) -> bool:
+        """Muted (`Meetings.mute`), the Agent ignores `@CoCall` in the meeting's chat; an answer
+        already on its way is still posted."""
         return self._lifetimes.is_muted(meeting_id, Mute.CHAT)
 
     async def handle(self, meeting_id: MeetingId, message: ChatMessage) -> None:
@@ -216,5 +213,6 @@ class ChatInvocations:
             return COULDNT_ANSWER
         if question_in(answer.text) is not None:
             # Echoing the mention would read as a new Invocation when chat is relayed back.
-            return answer.text.lstrip("@ ")
+            # The first "@" is the mention's: only a greeting may come before it.
+            return answer.text.replace("@", "", 1).lstrip()
         return answer.text

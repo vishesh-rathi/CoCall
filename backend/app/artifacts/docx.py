@@ -30,21 +30,21 @@ from docx.table import Table, _Cell  # pyright: ignore[reportPrivateUsage]
 from docx.text.paragraph import Paragraph
 from docx.text.run import Run
 
-from app.artifacts.blocks import BOLD, TRANSCRIPT_SOURCE, Block, BlockKind, cited_passages
+from app.artifacts.blocks import BOLD, Block, BlockKind
 from app.artifacts.drafting import Draft
-from app.artifacts.figures import figure_of, finder
-from app.artifacts.model import Artifact, Source
-from app.core.ist import IST, format_ist
-
-INTERNAL_WARNING = "Includes Internal Materials — review before sharing."
-UNSUPPORTED_NOTE = "⚠ Not found in the call or Materials: "
-FLAG = " ⚠"
-SOURCES_HEADING = "Sources"
-AI_NOTE = (
-    "Written by CoCall, an AI, from the call and its Materials. It can be wrong: check anything "
-    "important against the source before you rely on it or send it."
+from app.artifacts.figures import figure_of
+from app.artifacts.house_style import (
+    AI_NOTE,
+    FLAG,
+    FONT,
+    INTERNAL_WARNING,
+    SOURCES_HEADING,
+    UNSUPPORTED_NOTE,
+    byline,
+    segments,
+    source_lines,
 )
-FONT = "Calibri"
+from app.artifacts.model import Artifact, Source
 
 _INK = RGBColor(0x1F, 0x23, 0x2B)
 _ACCENT = RGBColor(0x1F, 0x3A, 0x5F)
@@ -64,10 +64,13 @@ def to_docx(artifact: Artifact, draft: Draft, meeting: str) -> bytes:
     document.core_properties.subject = meeting
     document.core_properties.author = "CoCall"
 
-    document.add_paragraph(draft.title, style="Title")
+    flagged = draft.unsupported_in_heading
+    _rich(document.add_paragraph(style="Title"), draft.title, flagged)
     if draft.subtitle:
-        document.add_paragraph(draft.subtitle, style="Subtitle")
+        _rich(document.add_paragraph(style="Subtitle"), draft.subtitle, flagged)
     _rule(_note(document, byline(artifact, meeting, draft), _MUTED, italic=False), "bottom")
+    if flagged:
+        _note(document, UNSUPPORTED_NOTE + ", ".join(flagged), _WARNING)
     if Source.INTERNAL in artifact.request.sources:
         _note(document, INTERNAL_WARNING, _WARNING, bold=True)
     for block in draft.blocks:
@@ -86,39 +89,6 @@ def to_docx(artifact: Artifact, draft: Draft, meeting: str) -> bytes:
     return out.getvalue()
 
 
-def byline(artifact: Artifact, meeting: str, draft: Draft | None = None) -> str:
-    """The meeting, who it was prepared for, and the day this Version was asked for."""
-    asked = (draft.requested_at if draft else None) or artifact.created_at
-    day = asked.astimezone(IST).strftime("%d-%b-%Y")
-    return f"{meeting} · Prepared by CoCall for {artifact.requested_by} · {day}"
-
-
-def source_lines(artifact: Artifact, draft: Draft) -> list[str]:
-    """What the blocks cite: each Material once, with its places in the order retrieved, then
-    the Transcript from its first line drawn on to the request; last, the files ticked that
-    couldn't be read in time."""
-    cited = draft.cited()
-    places: dict[str, list[str]] = {}
-    for passage in cited_passages(draft.passages, cited):
-        located = places.setdefault(passage.filename, [])
-        if passage.location and passage.location not in located:
-            located.append(passage.location)
-    lines = [
-        f"{filename}, {_joined(located)}" if located else filename
-        for filename, located in places.items()
-    ]
-    if TRANSCRIPT_SOURCE in cited and draft.said_from is not None:
-        lines.append(
-            f"The call's Transcript, {format_ist(draft.said_from)} to "
-            f"{format_ist(draft.requested_at or artifact.created_at)} (IST)"
-        )
-    if draft.left_out:
-        named = _joined([f"“{name}”" for name in draft.left_out])
-        them = "it" if len(draft.left_out) == 1 else "them"
-        lines.append(f"Not used: {named}. CoCall was still reading {them} when this was written.")
-    return lines
-
-
 def _add(document: WordDocument, block: Block) -> None:
     match block.kind:
         case BlockKind.HEADING:
@@ -128,18 +98,26 @@ def _add(document: WordDocument, block: Block) -> None:
         case BlockKind.PARAGRAPH:
             _rich(document.add_paragraph(), block.text, block.unsupported)
         case BlockKind.BULLETS:
-            for item in block.items:
-                _rich(document.add_paragraph(style="List Bullet"), item, block.unsupported)
+            _bulleted(document, block)
         case BlockKind.NUMBERED:
-            numbering: int | None = None
-            for item in block.items:
-                paragraph = document.add_paragraph(style="List Number")
-                numbering = _number_from_one(document, paragraph, numbering)
-                _rich(paragraph, item, block.unsupported)
+            _numbered(document, block)
         case BlockKind.TABLE | BlockKind.SHEET:
             _table(document, block)
         case BlockKind.SLIDE:
             raise ValueError("A document holds no slides: a Deck is laid out by artifacts.pptx")
+
+
+def _bulleted(document: WordDocument, block: Block) -> None:
+    for item in block.items:
+        _rich(document.add_paragraph(style="List Bullet"), item, block.unsupported)
+
+
+def _numbered(document: WordDocument, block: Block) -> None:
+    numbering: int | None = None
+    for item in block.items:
+        paragraph = document.add_paragraph(style="List Number")
+        numbering = _number_from_one(document, paragraph, numbering)
+        _rich(paragraph, item, block.unsupported)
 
 
 def _table(document: WordDocument, block: Block) -> None:
@@ -184,17 +162,18 @@ def _rich(
 ) -> None:
     """`text` as runs: what **marks** bold, and each of `figures` highlighted where it stands
     with a ⚠ after it."""
-    pattern = finder(figures)
-    for n, part in enumerate(text.split(BOLD)):
-        strong = bold or n % 2 == 1
-        at = 0
-        for match in pattern.finditer(part) if pattern else ():
-            _run(paragraph, part[at : match.start()], bold=strong, size=size, color=color)
-            figure = _run(paragraph, match.group(), bold=strong, size=size, color=_INK)
-            figure.font.highlight_color = WD_COLOR_INDEX.YELLOW
+    for segment in segments(text, figures):
+        run = _run(
+            paragraph,
+            segment.text,
+            bold=bold or segment.bold,
+            size=size,
+            color=_INK if segment.flagged else color,
+        )
+        if segment.flagged:
+            run.font.highlight_color = WD_COLOR_INDEX.YELLOW
+        if segment.closes:
             _run(paragraph, FLAG, size=Pt(8), color=_WARNING)
-            at = match.end()
-        _run(paragraph, part[at:], bold=strong, size=size, color=color)
 
 
 def _run(
@@ -399,7 +378,3 @@ def _xml(tag: str, **attributes: str) -> Any:
 def _element(owner: object) -> Any:
     """The OOXML element behind a python-docx object, as `_xml` hands them out."""
     return owner
-
-
-def _joined(places: list[str]) -> str:
-    return places[0] if len(places) == 1 else f"{', '.join(places[:-1])} and {places[-1]}"

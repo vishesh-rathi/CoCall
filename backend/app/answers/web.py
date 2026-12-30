@@ -16,7 +16,14 @@ from dataclasses import dataclass, replace
 from xml.sax.saxutils import quoteattr
 
 from app.core import tracing
-from app.core.web import EXCLUDED_DOMAINS, WebSearch, domain_of, excluded, same_page
+from app.core.web import (
+    Page,
+    WebSearch,
+    domain_of,
+    pages_by_address,
+    same_page,
+    search_allowed,
+)
 from app.llm import InjectionScreen, ModelError, untrusted
 from app.privacy import POLICY, Check, Policy
 
@@ -35,6 +42,9 @@ class LookupLimits:
     screen_timeout_s: float = 3.0
     """For the injection screen, which reads every result at once: about 0.4 s at the median,
     1.3 s at p95 (`evals/injection`)."""
+
+
+DEFAULT_LOOKUP_LIMITS = LookupLimits()
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,7 +67,7 @@ class WebLookup:
     def __init__(
         self,
         web: WebSearch,
-        limits: LookupLimits = LookupLimits(),
+        limits: LookupLimits = DEFAULT_LOOKUP_LIMITS,
         *,
         screen: InjectionScreen | None = None,
         policy: Policy = POLICY,
@@ -74,11 +84,10 @@ class WebLookup:
         and the pages come in time, else their snippets. Empty if the search failed."""
         try:
             async with asyncio.timeout(self._limits.timeout_s):
-                found = await self._web.search(query, exclude_domains=EXCLUDED_DOMAINS)
+                results = await search_allowed(self._web, query, limit=self._limits.results)
         except Exception:
             log.warning("A web lookup for an answer failed", exc_info=True)
             return []
-        results = [r for r in found if not excluded(r.url)][: self._limits.results]
         sources = [
             WebSource(r.title, r.url, r.site or domain_of(r.url), r.snippet, r.published)
             for r in results
@@ -105,7 +114,7 @@ class WebLookup:
         wanted = [s.url for s in sources[: self._limits.pages_fetched]]
         try:
             async with asyncio.timeout(self._limits.timeout_s):
-                pages = await self._web.fetch(wanted)
+                pages = await pages_by_address(self._web, wanted)
         except TimeoutError:
             log.info("Web pages for an answer didn't come in time; using the snippets")
             return sources
@@ -114,11 +123,14 @@ class WebLookup:
                 "Fetching web pages for an answer failed; using the snippets", exc_info=True
             )
             return sources
-        texts = {same_page(p.url): p.text for p in pages if p.text and not excluded(p.url)}
         return [
-            replace(s, text=texts.get(same_page(s.url), s.text)[: self._limits.page_chars])
-            for s in sources
+            _with_page(s, pages.get(same_page(s.url)), self._limits.page_chars) for s in sources
         ]
+
+
+def _with_page(source: WebSource, page: Page | None, chars: int) -> WebSource:
+    """`source` reading its page, or its snippet if none came, cut to `chars`."""
+    return replace(source, text=(page.text if page else source.text)[:chars])
 
 
 def web_results(sources: Sequence[WebSource], query: str) -> str:

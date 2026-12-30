@@ -236,12 +236,12 @@ class MaterialRepository:
             return (await session.execute(statement)).scalar_one_or_none() is not None
 
     async def set_sharing(
-        self, meeting_id: MeetingId, material_id: MaterialId, sharing: Sharing
+        self, meeting_id: MeetingId, material_id: MaterialId, sharing: Sharing, *, afresh: bool
     ) -> Material:
-        """Indexing again: the Knowledge Base hasn't confirmed the new sharing yet."""
-        return await self._update(
-            meeting_id, material_id, sharing=sharing.value, **_INDEXING_AFRESH
-        )
+        """With `afresh`, Indexing again: the Knowledge Base hasn't confirmed the new sharing
+        yet."""
+        restart = _INDEXING_AFRESH if afresh else {}
+        return await self._update(meeting_id, material_id, sharing=sharing.value, **restart)
 
     async def reindexing(self, meeting_id: MeetingId, material_id: MaterialId) -> Material:
         return await self._update(meeting_id, material_id, **_INDEXING_AFRESH)

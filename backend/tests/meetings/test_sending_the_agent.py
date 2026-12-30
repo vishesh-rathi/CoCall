@@ -8,7 +8,7 @@ import anyio
 import pytest
 
 from app.core.db import SessionFactory
-from app.core.lifetimes import MeetingLifetimes
+from app.core.lifetimes import MeetingLifetimes, Mute
 from app.materials import MaterialRepository, MeetingMaterials
 from app.meetings import (
     JoinLimits,
@@ -74,10 +74,13 @@ async def test_recording_the_agent_sent_never_undoes_a_status_already_reported(
 ) -> None:
     repository = MeetingRepository(session_factory)
     meeting = await create_meeting(session_factory)
-    if reported is MeetingStatus.IN_CALL:
-        await repository.call_started(meeting.id, datetime.now(UTC))
+    now = datetime.now(UTC)
+    if reported is MeetingStatus.FAILED:
+        await repository.agent_failed(meeting.id, now)
     else:
-        await repository.set_status(meeting.id, reported)
+        await repository.call_started(meeting.id, now)
+        if reported is MeetingStatus.ENDED:
+            await repository.agent_left(meeting.id, now)
 
     bot_id = f"bot-{uuid4().hex}"
 
@@ -123,7 +126,36 @@ async def test_a_mute_cannot_commit_after_status_poll_ends_the_call(
     repository = MeetingRepository(session_factory)
     assert await repository.agent_left(meeting.id, datetime.now(UTC))
     with pytest.raises(MeetingOverError):
-        async with meetings.changing_mutes(meeting.id, voice=True):
-            pytest.fail("An ended meeting cannot be muted")
+        await meetings.mute(meeting.id, Mute.VOICE, True)
     current = await repository.get(meeting.id)
     assert current is not None and not current.voice_muted
+
+
+async def test_a_mute_is_in_effect_at_once_and_again_after_a_restart(
+    session_factory: SessionFactory,
+) -> None:
+    owner = await an_owner(session_factory)
+    lifetimes, restarted = MeetingLifetimes(), MeetingLifetimes()
+    limits = JoinLimits(per_hour=10, active=2)
+    meetings = meetings_with(session_factory, LeavingBridge(), limits, lifetimes=lifetimes)
+    meeting = await meetings.join(owner, MEET)
+    told: list[tuple[MeetingId, bool]] = []
+
+    async def hear(meeting_id: MeetingId, muted: bool) -> None:
+        told.append((meeting_id, muted))
+
+    meetings.when_voice_muted(hear)
+    await meetings.mute(meeting.id, Mute.VOICE, True)
+    await meetings.mute(meeting.id, Mute.CHAT, True)
+
+    assert lifetimes.is_muted(meeting.id, Mute.VOICE)
+    assert lifetimes.is_muted(meeting.id, Mute.CHAT)
+    assert told == [(meeting.id, True)]
+
+    after = meetings_with(session_factory, LeavingBridge(), limits, lifetimes=restarted)
+    after.when_voice_muted(hear)
+    await after.restore_mutes()
+
+    assert restarted.is_muted(meeting.id, Mute.VOICE)
+    assert restarted.is_muted(meeting.id, Mute.CHAT)
+    assert (meeting.id, True) in told[1:]

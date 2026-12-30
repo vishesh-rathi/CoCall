@@ -26,7 +26,8 @@ from app.artifacts import (
     VersionStatus,
 )
 from app.artifacts.blocks import TRANSCRIPT_SOURCE
-from app.artifacts.docx import AI_NOTE, INTERNAL_WARNING, SOURCES_HEADING, to_docx
+from app.artifacts.docx import to_docx
+from app.artifacts.house_style import AI_NOTE, INTERNAL_WARNING, SOURCES_HEADING
 from app.artifacts.writer import file_name
 from app.materials import Passage
 
@@ -290,3 +291,29 @@ def test_a_tables_header_repeats_on_each_page_and_its_figures_align_right() -> N
     assert xml(table.rows[0]._tr).trPr.find(qn("w:tblHeader")) is not None  # pyright: ignore[reportPrivateUsage]
     assert table.cell(1, 0).paragraphs[0].alignment == WD_ALIGN_PARAGRAPH.LEFT
     assert table.cell(1, 1).paragraphs[0].alignment == WD_ALIGN_PARAGRAPH.RIGHT
+
+
+def test_a_figure_that_bold_marks_split_is_still_highlighted() -> None:
+    block = Block(kind=BlockKind.PARAGRAPH, text="Pay **₹40** lakh now.", unsupported=("₹40 lakh",))
+
+    document = rendered(Draft("Follow-up", (block,), ()))
+
+    highlighted = [
+        run.text
+        for p in document.paragraphs
+        for run in p.runs
+        if run.font.highlight_color == WD_COLOR_INDEX.YELLOW
+    ]
+    assert "".join(highlighted) == "₹40 lakh"
+
+
+def test_a_figure_in_the_title_is_highlighted_and_noted() -> None:
+    draft = Draft("The ₹50 Lakh Proposal", (), (), unsupported_in_heading=("₹50 Lakh",))
+
+    document = rendered(draft)
+
+    title = document.paragraphs[0]
+    assert [r.text for r in title.runs if r.font.highlight_color == WD_COLOR_INDEX.YELLOW] == [
+        "₹50 Lakh"
+    ]
+    assert any(t.startswith("⚠ Not found") and "₹50 Lakh" in t for t in texts(document))

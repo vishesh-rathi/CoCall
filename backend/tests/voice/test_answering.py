@@ -12,7 +12,7 @@ import pytest
 from app.bridge import CHAT_LIMIT
 from app.core.chat import TOO_MANY_QUESTIONS
 from app.core.rate_limit import RateLimiter
-from app.voice.answering import (
+from app.voice.answer import (
     AGENT,
     ANSWERED_IN_CHAT,
     ANSWERED_IN_CHAT_WHILE_BUSY,
@@ -88,7 +88,7 @@ async def test_someone_keeping_the_floor_gets_the_answer_in_chat_instead() -> No
 async def test_a_slow_answer_plays_nothing_before_it_no_one_moment_filler() -> None:
     async with rig(Answering("एक तारीख को।", delay_s=0.3)) as r:
         r.phrases.prepare("hi-IN")
-        await r.phrases.ready("hi-IN")
+        await until(lambda: r.phrases.searching("hi-IN") is not None)
         await r.ask(language="hi-IN")
 
     assert list(r.page.audio_by_segment.values()) == [pcm_for("एक तारीख को।")]
@@ -266,8 +266,8 @@ async def test_a_question_that_went_on_counts_once_and_gets_one_answer() -> None
 async def test_a_page_coming_up_warms_a_voice_and_its_phrases() -> None:
     async with rig(Answering(), phrases_ready=False) as r:
         await r.voice.on_report(MEETING, PageReport("ready"))
-        await r.phrases.ready("en-IN")
-        await r.phrases.ready("hi-IN")
+        await until(lambda: r.phrases.searching("en-IN") is not None)
+        await until(lambda: r.phrases.searching("hi-IN") is not None)
 
     assert r.bulbul.warm == [None]
     assert r.phrases.searching("hi-IN") is not None

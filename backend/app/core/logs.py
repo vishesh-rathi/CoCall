@@ -32,7 +32,8 @@ AREAS: dict[str, tuple[str, ...]] = {
     "speech": ("app.speech", "app.sarvam", "app.ingest"),
     "recall": ("app.recall",),
     "voice": ("app.voice",),
-    "export": ("app.export", "app.llm", "app.privacy"),
+    "export": ("app.export",),
+    "llm": ("app.llm", "app.privacy"),
     "artifacts": ("app.artifacts",),
     "core": ("app.core",),
     # uvicorn's own loggers don't propagate, so the server's handler sits on them directly.

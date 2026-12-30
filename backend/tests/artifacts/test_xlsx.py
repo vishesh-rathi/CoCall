@@ -362,3 +362,29 @@ def test_numbers_show_decimals_only_where_a_column_has_them() -> None:
     assert whole.cell(HEADER_ROW + 1, 2).number_format == "#,##0"
     assert whole.cell(HEADER_ROW + 3, 2).number_format == "#,##0"
     assert fractional.cell(HEADER_ROW + 1, 2).number_format == "#,##0.00"
+
+
+def test_a_long_chain_of_computed_columns_is_laid_out_at_once() -> None:
+    names = [f"C{at}" for at in range(40)]
+    columns = tuple(Column(name, ColumnType.NUMBER, "n") for name in names)
+    table = Block(
+        kind=BlockKind.SHEET,
+        rows=(tuple(names), ("",) * len(names)),
+        formulas=("", *(f"=[C{at}]*2" for at in range(len(names) - 1))),
+        totals=("",) * len(names),
+    )
+    asked = artifact()
+    asked = replace(asked, request=replace(asked.request, columns=columns))
+
+    content = to_xlsx(asked, Draft("Chain", (table,), ()), "Acme call")
+
+    assert load_workbook(BytesIO(content)).worksheets[0].cell(HEADER_ROW + 1, 40).value
+
+
+def test_a_figure_in_the_title_is_flagged_and_counted() -> None:
+    titled = replace(draft(ROWS, title="The ₹90 lakh Plan"), unsupported_in_heading=("₹90 lakh",))
+    book = load_workbook(BytesIO(to_xlsx(artifact(), titled, "Acme call")))
+
+    assert note_on(book.worksheets[0], 1, 1).startswith(UNSUPPORTED_COMMENT)
+    said = [str(c.value) for row in book["About"].iter_rows() for c in row if c.value]
+    assert any("1 value not found" in text for text in said)

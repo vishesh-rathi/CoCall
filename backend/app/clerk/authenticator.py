@@ -18,6 +18,7 @@ from starlette.requests import HTTPConnection
 
 from app.core.config import Settings
 from app.core.identity import Identity, IdentityUnavailableError
+from app.core.locks import KeyedLocks
 from app.core.logs import shape_of
 
 log = logging.getLogger(__name__)
@@ -113,6 +114,9 @@ class ClerkAuthenticator:
         self._identities: dict[str, tuple[Identity, float]] = {}
         """Who each user is, and until when that is fresh."""
         self._users_failed_at: float | None = None
+        self._users_failures = 0
+        self._asking = KeyedLocks[str]()
+        """One question to Clerk about a user at a time: a page's requests all come at once."""
 
     @classmethod
     def from_settings(cls, http: httpx.AsyncClient, settings: Settings) -> Self:
@@ -226,23 +230,43 @@ class ClerkAuthenticator:
         return keys
 
     async def _identity_of(self, user_id: str) -> Identity | None:
+        if fresh := self._fresh(user_id):
+            return fresh
+        failures = self._users_failures
+        async with self._asking.for_key(user_id):
+            # Whoever held the lock may have just had the answer, or none.
+            return self._fresh(user_id) or await self._asked(
+                user_id, failed_while_waiting=self._users_failures != failures
+            )
+
+    def _fresh(self, user_id: str) -> Identity | None:
+        cached = self._identities.get(user_id)
+        return cached[0] if cached is not None and cached[1] > self._clock() else None
+
+    async def _asked(self, user_id: str, *, failed_while_waiting: bool) -> Identity | None:
+        """What Clerk says now; what it said before if it doesn't answer and that isn't too
+        old."""
         now = self._clock()
         cached = self._identities.get(user_id)
-        if cached is not None and cached[1] > now:
-            return cached[0]
         stale = cached[0] if cached is not None and cached[1] + _OUTAGE_GRACE_S > now else None
         failed_at = self._users_failed_at
         if stale is not None and failed_at is not None and now - failed_at < _RETRY_S:
             return stale
+        if stale is None and failed_while_waiting:
+            raise IdentityUnavailableError("Clerk couldn't say who a user is moments ago")
         try:
             user = await self._user(user_id)
         except IdentityUnavailableError:
             self._users_failed_at = self._clock()
+            self._users_failures += 1
             if stale is None:
                 raise
             log.warning("Clerk is unavailable; going by who it last said a user is", exc_info=True)
             return stale
         self._users_failed_at = None
+        return self._remembered(user_id, user, now)
+
+    def _remembered(self, user_id: str, user: _ClerkUser | None, now: float) -> Identity | None:
         if user is None:
             # Gone, so no outage may bring them back.
             self._identities.pop(user_id, None)

@@ -171,11 +171,10 @@ class AskRepository:
         query = select(_AskRow).where(_AskRow.citations.contains(cited))
         async with self._session_factory() as session, session.begin():
             for row in (await session.execute(query)).scalars().all():
-                kept = [c for c in row.citations or [] if c["material_id"] != str(material_id)]
-                gone = {c["filename"] for c in row.citations or []} - {c["filename"] for c in kept}
-                row.citations = kept
-                row.drew_on_removed = True
-                row.materials = [name for name in row.materials or [] if name not in gone]
+                turn = _without(row.to_turn(), {material_id})
+                row.citations = [_stored(c) for c in turn.citations or ()]
+                row.materials = None if turn.materials is None else list(turn.materials)
+                row.drew_on_removed = turn.drew_on_removed
 
 
 class ConversationClearedError(RuntimeError):

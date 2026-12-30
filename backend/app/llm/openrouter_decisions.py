@@ -10,6 +10,7 @@ from langfuse import Langfuse
 from pydantic import BaseModel, ValidationError
 
 from app.core.config import Settings
+from app.core.logs import shape_of
 from app.llm.model import ModelError
 from app.llm.tracing import Generation
 
@@ -141,8 +142,11 @@ class OpenRouterDecisions:
                 )
             response.raise_for_status()
             parsed = _Response.model_validate_json(response.content)
-        except (httpx.HTTPError, ValidationError, TimeoutError) as error:
+        except (httpx.HTTPError, TimeoutError) as error:
             raise ModelError(f"{self._model_id} decision failed: {error}") from error
+        except ValidationError as error:
+            # Its own message quotes the response, which may quote what was asked about.
+            raise ModelError(f"{self._model_id} decision didn't parse: {shape_of(error)}") from None
         if _QUESTION not in parsed.answers:
             raise ModelError(f"{self._model_id} didn't answer")
         return parsed.answers[_QUESTION], parsed.usage

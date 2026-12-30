@@ -267,8 +267,20 @@ class MeetingListener:
         # Everyone heard is a person: the Agent's own audio is in no participant's stream
         # (ADR 0015), so nobody is ignored by name, and a guest calling themselves "CoCall" is
         # heard like anyone else (security review F7).
-        key = signal.participant.key
         # The floor first, so an answer to a question this pause ends sees the asker quiet.
+        if not self._note_presence(signal):
+            return
+        try:
+            self.overheard(signal)
+        except Exception:
+            log.exception("Couldn't hand on a voice signal in meeting %s", self.meeting_id)
+        if not (self._muted or isinstance(signal, VoicedFor)):
+            self._follow(signal)
+
+    def _note_presence(self, signal: VoiceSignal) -> bool:
+        """Keep the floor and who is only noisy up to date; False for a noisy participant's run
+        of voice, which nobody is told of."""
+        key = signal.participant.key
         match signal:
             case SpeakingBegan():
                 self._noisy.discard(key)
@@ -284,15 +296,12 @@ class MeetingListener:
                 self._noisy.discard(key)
                 self.floor.paused(key, source=self)
             case VoicedFor():
-                if key in self._noisy:
-                    return
-        try:
-            self.overheard(signal)
-        except Exception:
-            log.exception("Couldn't hand on a voice signal in meeting %s", self.meeting_id)
-        if self._muted or isinstance(signal, VoicedFor):
-            return
-        hearing = self._hearing.setdefault(key, _Hearing(signal.participant))
+                return key not in self._noisy
+        return True
+
+    def _follow(self, signal: SpeakingBegan | SpeechHeard | NoWordsHeard | SpeakingPaused) -> None:
+        """What `signal` means for the participant's question."""
+        hearing = self._hearing.setdefault(signal.participant.key, _Hearing(signal.participant))
         match signal:
             case SpeakingBegan():
                 self._began(hearing)
@@ -337,20 +346,26 @@ class MeetingListener:
         if hearing.phase is _Phase.LISTENING and not self._in_window(hearing, heard.started_at):
             self._to_idle(hearing)
         if hearing.phase is _Phase.IDLE:
-            asked, hearing.asked = hearing.asked, None
-            said = _without_phantom_name(heard)
-            question = addressed(said, mid_sentence=mid_sentence) if said else None
-            if question is not None:
-                self._addressed(hearing, heard, question)
-            elif asked is not None and not heard.opens_utterance:
-                self._goes_on(hearing, heard, asked, said)
-            elif said and self.speaks_to_agent is not None:
-                perhaps = perhaps_addressed(
-                    said, mid_sentence=mid_sentence, opens_utterance=heard.opens_utterance
-                )
-                if perhaps is not None:
-                    self._addressed(hearing, heard, perhaps.question, doubted=perhaps.name)
-            return
+            self._heard_idle(hearing, heard, mid_sentence)
+        else:
+            self._heard_asking(hearing, heard, mid_sentence)
+
+    def _heard_idle(self, hearing: _Hearing, heard: SpeechHeard, mid_sentence: bool) -> None:
+        asked, hearing.asked = hearing.asked, None
+        said = _without_phantom_name(heard)
+        question = addressed(said, mid_sentence=mid_sentence) if said else None
+        if question is not None:
+            self._addressed(hearing, heard, question)
+        elif asked is not None and not heard.opens_utterance:
+            self._goes_on(hearing, heard, asked, said)
+        elif said and self.speaks_to_agent is not None:
+            perhaps = perhaps_addressed(
+                said, mid_sentence=mid_sentence, opens_utterance=heard.opens_utterance
+            )
+            if perhaps is not None:
+                self._addressed(hearing, heard, perhaps.question, doubted=perhaps.name)
+
+    def _heard_asking(self, hearing: _Hearing, heard: SpeechHeard, mid_sentence: bool) -> None:
         if hearing.phase is _Phase.LISTENING:
             hearing.cancel_timer()
             hearing.phase, hearing.asked_from = _Phase.ASKING, heard.started_at
@@ -480,10 +495,10 @@ class MeetingListener:
         except Exception:
             log.exception("Couldn't tell who a sentence in meeting %s speaks to", self.meeting_id)
             return
-        if calls:
-            self._invoke(invocation)
-        else:
+        if not calls:
             log.info("The Agent was only mentioned in meeting %s", self.meeting_id)
+        if not (calls and self._invoke(invocation)):
+            # Neither a mention nor a refused question goes on as one already asked.
             hearing.asked = None
 
     def _stop_judging(self, key: str) -> None:

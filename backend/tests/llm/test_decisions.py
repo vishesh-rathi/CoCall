@@ -75,3 +75,18 @@ async def test_a_refusal_failure_or_odd_answer_is_a_model_error(response: httpx.
         await decisions().probability(
             task="a-task", state="s", instructions="i", true="t", false="f"
         )
+
+
+@respx.mock
+async def test_an_answer_that_does_not_parse_is_reported_without_quoting_it() -> None:
+    respx.post(URL).mock(
+        return_value=httpx.Response(200, json={"answers": "Ravi's number is 98765 43210"})
+    )
+
+    with pytest.raises(ModelError) as failed:
+        await decisions().probability(
+            task="a-task", state="s", instructions="i", true="t", false="f"
+        )
+
+    assert "98765" not in str(failed.value)
+    assert failed.value.__suppress_context__

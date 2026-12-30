@@ -199,10 +199,7 @@ class OpenAICompatibleModel:
                         generation.first_output()
                         written.append(choice.delta.content)
                         yield choice.delta.content
-                    if choice.finish_reason == "length":
-                        raise ModelError(f"The answer was cut off at {max_output_tokens} tokens")
-                    if choice.finish_reason == "content_filter":
-                        raise ModelError("The provider's content filter stopped the answer")
+                    _refuse_cut_off(choice.finish_reason, max_output_tokens)
         except (GeneratorExit, CancelledError):
             # Stopped early, as when a person speaks over the Agent: what was said so far.
             generation.answered("".join(written), usage, {"stopped_early": True})
@@ -231,6 +228,13 @@ class OpenAICompatibleModel:
         except httpx2.HTTPError as error:
             # Mid-stream, a dropped connection surfaces from the transport, not as APIError.
             raise ModelError(f"{self._provider.label} stream broke off: {error!r}") from error
+
+
+def _refuse_cut_off(finish_reason: str | None, max_output_tokens: int) -> None:
+    if finish_reason == "length":
+        raise ModelError(f"The answer was cut off at {max_output_tokens} tokens")
+    if finish_reason == "content_filter":
+        raise ModelError("The provider's content filter stopped the answer")
 
 
 def _messages(system: str, prompt: str) -> list[ChatCompletionMessageParam]:

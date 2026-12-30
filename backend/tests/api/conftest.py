@@ -17,7 +17,7 @@ from starlette.testclient import WebSocketTestSession
 from app.clerk import SESSION_COOKIE
 from app.core.config import Settings
 from app.core.identity import Identity
-from app.main import create_app
+from app.main import Overrides, create_app
 from tests.artifacts.fakes import FakeArtifactFiles, FakeWriter
 from tests.fakes.recall import FakeBots, recall_serving
 from tests.fakes.synthesis import FakeBulbul
@@ -99,7 +99,7 @@ def build_app(
         "artifact_writer": FakeWriter(),
         "artifact_files": FakeArtifactFiles(),
     }
-    return create_app(settings, **(defaults | services))
+    return create_app(settings, Overrides(**(defaults | services)))
 
 
 class TokenIsIdentity:

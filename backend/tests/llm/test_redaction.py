@@ -1,6 +1,7 @@
 """No identifier or credential leaves in a model request (ADR 0017)."""
 
 import logging
+import threading
 import time
 from collections.abc import Mapping
 from typing import Any
@@ -11,7 +12,7 @@ from pydantic import BaseModel
 from app.llm import ModelError
 from app.llm.guardrails import GuardedModel, GuardedStreaming
 from app.llm.redaction import RedactingDecisions, RedactingModel, RedactingStreaming
-from app.privacy import CREDENTIAL_WITHHELD, WITHHELD, Audience, Found
+from app.privacy import CREDENTIAL_WITHHELD, WITHHELD, Audience, Found, redaction
 from tests.llm.scripted_model import Request, ScriptedModel, ScriptedStream
 
 PHONE = "+91 98765 43210"
@@ -361,3 +362,30 @@ async def test_a_structured_answer_is_restored_and_inspected_at_every_depth(
     assert priya.notes == {"follow-up": [f"Ring {PHONE} on Monday"]}
     assert ravi.contacts[0].value == WITHHELD
     assert ravi.notes == {"made up": [f"Card {WITHHELD}"]}
+
+
+async def test_a_stream_never_reads_its_whole_prompt_on_the_event_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A long Transcript read there would hold up the live audio."""
+    read_on: list[int] = []
+    real = redaction.normalised
+
+    def spy(text: str) -> Any:
+        if "Priya" in text:
+            read_on.append(threading.get_ident())
+        return real(text)
+
+    monkeypatch.setattr(redaction, "normalised", spy)
+    model = RedactingStreaming(ScriptedStream("All ", "done. "), Audience.PANEL)
+
+    said = [
+        chunk
+        async for chunk in model.stream(
+            task="a-task", system="Answer.", prompt=TRANSCRIPT, max_output_tokens=100
+        )
+    ]
+
+    assert "".join(said) == "All done. "
+    assert read_on
+    assert threading.get_ident() not in read_on

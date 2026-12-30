@@ -213,7 +213,7 @@ async def test_the_database_itself_refuses_a_second_meeting_for_the_call(
     first = await create()
     with pytest.raises(IntegrityError):
         await create()
-    await repository.set_status(first.id, MeetingStatus.ENDED)
+    await repository.agent_failed(first.id, datetime.now(UTC))
     await create()
 
 

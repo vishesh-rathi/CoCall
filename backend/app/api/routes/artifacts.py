@@ -15,7 +15,8 @@ from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from app.api.deps import CurrentUser, ServicesDep, VisibleMeeting
-from app.api.errors import too_large, too_many, wait_for
+from app.api.errors import too_many, wait_for
+from app.api.upload_limit import read_at_most
 from app.artifacts import (
     MAX_OUTLINE_BYTES,
     MAX_OUTLINE_CHARS,
@@ -324,9 +325,7 @@ async def read_deck_outline(
 ) -> OutlineView:
     """The text of a Deck's Outline, read as any upload is but kept nowhere: the Panel sends it
     back with the Deck's request (ADR 0021)."""
-    content = await file.read(MAX_OUTLINE_BYTES + 1)
-    if len(content) > MAX_OUTLINE_BYTES:
-        raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, too_large(MAX_OUTLINE_BYTES))
+    content = await read_at_most(file, MAX_OUTLINE_BYTES)
     try:
         outline = await services.artifacts.read_outline(
             user.id, file.filename or "outline.txt", content

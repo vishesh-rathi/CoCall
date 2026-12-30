@@ -6,7 +6,12 @@ from uuid import uuid4
 import pytest
 
 from app.speech import SpeechPipeline
-from app.speech.recognition import Final, FinalHandler, RecognitionRefusedError
+from app.speech.recognition import (
+    Final,
+    FinalHandler,
+    RecognitionRefusedError,
+    RecognitionStreamClosedError,
+)
 from app.transcript.model import Participant
 from tests.fakes.utterance_sink import ListSink
 from tests.speech.audio import chunks_for, silence, speech, stream
@@ -80,3 +85,53 @@ async def test_refused_credentials_end_the_transcription() -> None:
         await SpeechPipeline(InMemoryRecognition(refuses=True)).transcribe(
             uuid4(), stream(audio), ListSink()
         )
+
+
+class DroppingStream(InMemoryStream):
+    """Closes, saying so, as the first piece is ended; records what it is sent."""
+
+    def __init__(
+        self, on_final: FinalHandler, on_closed: Callable[[], None], *, drops: bool
+    ) -> None:
+        super().__init__(on_final)
+        self._on_closed = on_closed
+        self._drops = drops
+        self.sent: list[str] = []
+
+    async def start_utterance(self) -> int:
+        self.sent.append("start")
+        return await super().start_utterance()
+
+    async def end_utterance(self) -> None:
+        self.sent.append("end")
+        if self._drops:
+            self.closed = True
+            self._on_closed()
+            raise RecognitionStreamClosedError("dropped")
+        await super().end_utterance()
+
+
+class DroppingRecognition(InMemoryRecognition):
+    def __init__(self) -> None:
+        super().__init__()
+        self.streams: list[DroppingStream] = []
+
+    async def open(
+        self,
+        on_final: FinalHandler,
+        keyterms: Sequence[str] = (),
+        on_closed: Callable[[], None] = lambda: None,
+    ) -> DroppingStream:
+        stream = DroppingStream(on_final, on_closed, drops=not self.streams)
+        self.streams.append(stream)
+        return stream
+
+
+async def test_a_piece_lost_as_it_is_ended_is_sent_again_only_once() -> None:
+    recognition, sink = DroppingRecognition(), ListSink()
+    audio = chunks_for(ASHA, silence(0.5), speech(1.5, seed=7), silence(2.5))
+
+    await SpeechPipeline(recognition).transcribe(uuid4(), stream(audio), sink)
+
+    assert [s.sent for s in recognition.streams] == [["start", "end"], ["start", "end"]]
+    assert [u.text for u in sink.utterances] == ["Thirty lakh a year."]

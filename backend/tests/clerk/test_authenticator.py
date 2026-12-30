@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -383,3 +384,23 @@ async def test_whether_a_user_still_exists_is_clerks_to_say(
     clerk["user"].respond(status_code=503)
     with pytest.raises(IdentityUnavailableError):
         await authenticator.still_exists(USER_ID)
+
+
+@pytest.mark.parametrize("status", [200, 503])
+async def test_requests_arriving_together_ask_clerk_who_someone_is_once(
+    authenticator: ClerkAuthenticator, key: SigningKey, clerk: respx.MockRouter, status: int
+) -> None:
+    async def slowly(_request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(0.01)
+        return httpx.Response(status, json=clerk_user())
+
+    clerk["user"].mock(side_effect=slowly)
+
+    answers = await asyncio.gather(
+        *(authenticator.identify(request(cookie=key.token())) for _ in range(5)),
+        return_exceptions=True,
+    )
+
+    assert clerk["user"].call_count == 1
+    expected = Identity if status == 200 else IdentityUnavailableError
+    assert all(isinstance(answer, expected) for answer in answers)

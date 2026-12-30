@@ -9,7 +9,8 @@ from fastapi import APIRouter, File, HTTPException, UploadFile, status
 from pydantic import BaseModel
 
 from app.api.deps import CurrentUser, ServicesDep
-from app.api.errors import too_large, too_many, wait_for
+from app.api.errors import too_many, wait_for
+from app.api.upload_limit import read_at_most
 from app.artifacts import (
     MAX_THEME_BYTES,
     Look,
@@ -75,9 +76,7 @@ async def upload_deck_theme(
     file: Annotated[UploadFile, File()], user: CurrentUser, services: ServicesDep
 ) -> ThemeView:
     """Keep the Theme in an uploaded .pptx or .potx for the signed-in person."""
-    content = await file.read(MAX_THEME_BYTES + 1)
-    if len(content) > MAX_THEME_BYTES:
-        raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, too_large(MAX_THEME_BYTES))
+    content = await read_at_most(file, MAX_THEME_BYTES)
     try:
         theme = await services.deck_themes.upload(user.id, file.filename or "theme.pptx", content)
     except UnreadableThemeError as error:

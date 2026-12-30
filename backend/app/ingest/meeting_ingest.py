@@ -67,6 +67,64 @@ class Speech(Protocol):
     ) -> MeetingSpeechReport: ...
 
 
+class _Transcription:
+    """One connection's audio on its way through the speech pipeline."""
+
+    def __init__(
+        self,
+        meeting_id: MeetingId,
+        speech: Speech,
+        sink: UtteranceSink,
+        keyterms: Keyterms,
+        limits: IngestLimits,
+    ) -> None:
+        self._meeting_id = meeting_id
+        self._grace_s = limits.finalize_grace_s
+        # Bounded: when the pipeline falls behind, the connection waits (back-pressure).
+        self._chunks = asyncio.Queue[AudioChunk | None](limits.queue_chunks)
+        self._task = asyncio.create_task(
+            speech.transcribe(meeting_id, self._audio(), sink, keyterms=keyterms)
+        )
+
+    async def _audio(self) -> AsyncGenerator[AudioChunk]:
+        while (chunk := await self._chunks.get()) is not None:
+            yield chunk
+
+    def raise_if_ended(self) -> None:
+        """Raises what ended the pipeline, or TranscriptionEndedError, once it has stopped."""
+        if self._task.done():
+            self._task.result()
+            raise TranscriptionEndedError(self._meeting_id)
+
+    async def feed(self, chunk: AudioChunk) -> None:
+        """Wait for room, unless transcription ends first: nothing would ever make room."""
+        if not self._chunks.full():
+            self._chunks.put_nowait(chunk)
+            return
+        put = asyncio.ensure_future(self._chunks.put(chunk))
+        try:
+            await asyncio.wait({put, self._task}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            put.cancel()
+        if not put.done() or put.cancelled():
+            self._task.result()
+            raise TranscriptionEndedError(self._meeting_id)
+
+    async def finish(self) -> None:
+        """End the audio and wait, within the grace, for the last Utterances. Never raises."""
+        # Ending the audio, rather than cancelling, lets the pipeline deliver the last finals.
+        with anyio.move_on_after(self._grace_s, shield=True) as grace:
+            if not self._task.done():
+                await self._chunks.put(None)
+            await asyncio.wait([self._task])
+        if grace.cancelled_caught:
+            self._task.cancel()
+            await asyncio.wait([self._task])
+            log.warning("Gave up on the last Utterances of meeting %s", self._meeting_id)
+        elif not self._task.cancelled() and (error := self._task.exception()):
+            log.error("Transcription of meeting %s failed", self._meeting_id, exc_info=error)
+
+
 def _now() -> datetime:
     return datetime.now(UTC)
 
@@ -146,60 +204,29 @@ class MeetingIngest:
     async def _audio_connection(
         self, meeting_id: MeetingId, superseded: Callable[[], bool]
     ) -> AsyncGenerator[MessageHandler]:
-        # Bounded: when the pipeline falls behind, the connection waits (back-pressure).
-        chunks = asyncio.Queue[AudioChunk | None](self.limits.queue_chunks)
-
-        async def audio() -> AsyncGenerator[AudioChunk]:
-            while (chunk := await chunks.get()) is not None:
-                yield chunk
-
-        transcribing = asyncio.create_task(
-            self.speech.transcribe(
-                meeting_id, audio(), self.recorder, keyterms=partial(self.keyterms, meeting_id)
-            )
+        transcription = _Transcription(
+            meeting_id,
+            self.speech,
+            self.recorder,
+            partial(self.keyterms, meeting_id),
+            self.limits,
         )
 
         async def handle(message: str | bytes) -> None:
             if superseded():
                 raise IngestSupersededError(meeting_id)
-            if transcribing.done():
-                transcribing.result()
-                raise TranscriptionEndedError(meeting_id)
+            transcription.raise_if_ended()
             try:
                 chunk = self.messages.audio(message)
             except UnreadableMessageError:
                 self._relay_chat_or_log(meeting_id, message)
                 return
-            await queued(chunk)
-
-        async def queued(chunk: AudioChunk) -> None:
-            """Wait for room, unless transcription ends first: nothing would ever make room."""
-            if not chunks.full():
-                chunks.put_nowait(chunk)
-                return
-            put = asyncio.ensure_future(chunks.put(chunk))
-            try:
-                await asyncio.wait({put, transcribing}, return_when=asyncio.FIRST_COMPLETED)
-            finally:
-                put.cancel()
-            if not put.done() or put.cancelled():
-                transcribing.result()
-                raise TranscriptionEndedError(meeting_id)
+            await transcription.feed(chunk)
 
         try:
             yield handle
         finally:
-            # Ending the audio, rather than cancelling, lets the pipeline deliver the last finals.
-            with anyio.move_on_after(self.limits.finalize_grace_s, shield=True) as grace:
-                if not transcribing.done():
-                    await chunks.put(None)
-                await asyncio.wait([transcribing])
-            if grace.cancelled_caught:
-                transcribing.cancel()
-                await asyncio.wait([transcribing])
-                log.warning("Gave up on the last Utterances of meeting %s", meeting_id)
-            elif not transcribing.cancelled() and (error := transcribing.exception()):
-                log.error("Transcription of meeting %s failed", meeting_id, exc_info=error)
+            await transcription.finish()
 
     def _transcript_connection(
         self, meeting_id: MeetingId, superseded: Callable[[], bool]

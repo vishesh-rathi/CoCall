@@ -285,3 +285,12 @@ async def test_a_partial_artifact_erasure_is_a_failure(stubs: Stubs) -> None:
 
     with pytest.raises(ArtifactFileError):
         await stubs.files.erase(artifact, [1, 2])
+
+
+async def test_a_failed_part_upload_is_a_knowledge_base_error(stubs: Stubs) -> None:
+    stubs.s3.add_client_error("put_object", "AccessDenied")
+
+    with pytest.raises(KnowledgeBaseError, match="AccessDenied"):
+        await stubs.knowledge_base.ingest(
+            [Document(f"{MATERIAL}/1", {"meeting_id": str(MEETING)}, b"40 lakh")]
+        )
